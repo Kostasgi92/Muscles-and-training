@@ -659,7 +659,9 @@ const BAND_INK = { none: '#14181f', low: '#ffffff', mid: '#14181f', good: '#1418
 const pill = (score, band) => `<span class="rv-pill" style="background:${BANDS[band].color};color:${BAND_INK[band]}">${nf(score)}</span>`;
 const meshToScored = new Map();
 let lastResult = null;
-const rv = { tab: 'programs', open: new Set(), opened: false, muscle: null, tips: false, allTips: false, target: null, coach: null, flash: '', sampleOK: false, sig: '' };
+// το πλάνο όπως είναι γραμμένο, ό,τι έγινε στην πράξη (καρτέλα Ημερολόγιο) και τα στοιχεία του ημερολογίου
+let lastPlan = null, lastDone = null, lastCal = null;
+const rv = { tab: 'programs', view: 'done', open: new Set(), opened: false, muscle: null, tips: false, allTips: false, target: null, coach: null, flash: '', sampleOK: false, sig: '' };
 const progApi = () => window.__mxPrograms || null;
 const pend = new Map();
 const pendTimers = new Map();
@@ -814,9 +816,11 @@ function muscleStatus(m) {
   else if (m.V <= m.max) out.push(T(`${nf(m.V)} sets a week: within the optimal ${m.min}–${m.max} range.`, `${nf(m.V)} σετ την εβδομάδα: μέσα στο βέλτιστο εύρος ${m.min}–${m.max}.`));
   else if (m.V <= RULES.excess) out.push(T(`${nf(m.V)} sets a week: a little above optimal, fine if you recover well.`, `${nf(m.V)} σετ την εβδομάδα: λίγο πάνω από το βέλτιστο, εντάξει αν αναρρώνεις καλά.`));
   else out.push(T(`${nf(m.V)} sets a week: a lot of volume for little extra benefit.`, `${nf(m.V)} σετ την εβδομάδα: πολύς όγκος με μικρό επιπλέον όφελος.`));
-  out.push(m.hits >= 2 ? T(`Trained ${m.hits} times a week.`, `Δουλεύει ${m.hits} φορές την εβδομάδα.`)
-    : m.hits === 1 ? (twice ? T('Trained once a week (target: twice).', 'Δουλεύει 1 φορά την εβδομάδα (στόχος: 2).') : T('Trained once a week, which is enough for maintenance.', 'Δουλεύει 1 φορά την εβδομάδα, που αρκεί για διατήρηση.'))
-      : T('The sets are scattered: less than 1.5 in any session.', 'Τα σετ είναι σκόρπια: λιγότερα από 1,5 σε κάθε προπόνηση.'));
+  const fq = twice ? 2 : 1;
+  const times = (x) => (x === 1 ? T('once', '1 φορά') : T(`${nf(x)} times`, `${nf(x)} φορές`));
+  out.push(m.hits <= 0 ? T('The sets are scattered: less than 1.5 in any session.', 'Τα σετ είναι σκόρπια: λιγότερα από 1,5 σε κάθε προπόνηση.')
+    : m.hits >= fq ? (m.hits === 1 && !twice ? T('Trained once a week, which is enough for maintenance.', 'Δουλεύει 1 φορά την εβδομάδα, που αρκεί για διατήρηση.') : T(`Trained ${times(m.hits)} a week.`, `Δουλεύει ${times(m.hits)} την εβδομάδα.`))
+      : T(`Trained ${times(m.hits)} a week (target: ${twice ? 'twice' : 'once'}).`, `Δουλεύει ${times(m.hits)} την εβδομάδα (στόχος: ${twice ? '2' : '1'}).`));
   if (m.maxS > m.cap) out.push(T(`Up to ${nf(m.maxS)} sets in one session; above about ${m.cap} the returns drop.`, `Έως ${nf(m.maxS)} σετ σε μία προπόνηση· πάνω από ~${m.cap} η απόδοση πέφτει.`));
   if (m.direct) out.push(T('Only direct ab work counts here (crunches, leg raises, ab wheel, planks…): squats, deadlifts and presses work the abs only a little. ', 'Εδώ μετράει μόνο η άμεση δουλειά κοιλιακών (crunches, ανυψώσεις ποδιών, ροδάκι, σανίδες…): τα καθίσματα, οι άρσεις και οι πιέσεις τους δουλεύουν ελάχιστα. ')
     + T(`Aim for ${m.min}–${m.max} hard sets a week of 8–20 reps${twice ? ', over 2–4 short sessions' : ''}.`, `Στόχος ${m.min}–${m.max} σκληρά σετ την εβδομάδα με 8–20 επαναλήψεις${twice ? ', σε 2–4 σύντομες προπονήσεις' : ''}.`));
@@ -828,7 +832,7 @@ function muscleParts(m, result) {
   if (m.V <= 0) return '';
   const g = result.goal;
   const rows = [];
-  rows.push([T('Sets & times a week', 'Σετ & φορές την εβδομάδα'), T('Programs', 'Προγράμματα'), nf(m.base) + '/10',
+  rows.push([T('Sets & times a week', 'Σετ & φορές την εβδομάδα'), result.mode === 'done' ? T('Calendar', 'Ημερολόγιο') : T('Programs', 'Προγράμματα'), nf(m.base) + '/10',
     g && m.min !== m.baseMin ? T(`target ${m.min}+ sets for ${g.label.toLowerCase()}`, `στόχος ${m.min}+ σετ για ${g.label.toLowerCase()}`) : T(`target ${m.min}+ sets`, `στόχος ${m.min}+ σετ`)]);
   const hold = !!(g && g.hold);
   if (m.prog != null) rows.push([hold ? T('Loads held', 'Διατήρηση φορτίων') : T('Load progression', 'Πρόοδος φορτίου'), T('Progress', 'Πρόοδος'), nf(m.prog) + '/10',
@@ -910,9 +914,11 @@ function goalNote(result) {
   return `<p class="rv-note"><span>${esc(text)}</span></p>`;
 }
 
-function tabMuscles(result) {
+function tabMuscles(result, plan) {
+  const doneMode = result.mode === 'done';
   return `
     <p class="sub">${T('Each rating uses all the review tabs: the sets and times a week of the Programs tab, the loads of the Progress tab, the rules of your primary goal (Goals tab) and your body measurements (Body tab). Sets a week (primary muscle = 1 set, secondary = ½) · times a week · score. Tap a muscle, here or on the body, for details.', 'Κάθε βαθμός χρησιμοποιεί όλες τις καρτέλες της αξιολόγησης: τα σετ και τις φορές την εβδομάδα της καρτέλας Προγράμματα, τα φορτία της καρτέλας Πρόοδος, τους κανόνες του κύριου στόχου σου (καρτέλα Στόχοι) και τις μετρήσεις του σώματός σου (καρτέλα Σώμα). Σετ την εβδομάδα (κύριος μυς = 1 σετ, βοηθητικός = ½) · φορές την εβδομάδα · βαθμός. Πάτα έναν μυ, εδώ ή πάνω στο σώμα, για λεπτομέρειες.')}</p>
+    ${doneMode ? `<p class="rv-note"><span>${esc(T('These figures are what you did: weekly averages of the sessions in your Calendar. Switch to “Your plan” at the top to see the plan as written.', 'Αυτά τα νούμερα είναι ό,τι έκανες: μέσοι όροι ανά εβδομάδα από τις προπονήσεις του Ημερολογίου. Πάτα «Το πλάνο σου» πάνω για να δεις το πλάνο όπως είναι γραμμένο.'))}</span></p>` : ''}
     ${goalNote(result)}
     ${result.groups.map((g) => `
       <h3 class="rv-ghead" id="rvg-${g.id}"><span>${esc(g.name)}</span>${pill(g.score, g.band)}</h3>
@@ -923,15 +929,16 @@ function tabMuscles(result) {
             <i class="dot" style="background:${BANDS[m.band].color}"></i>
             <span class="rv-mname">${esc(m.name)}</span>
             <span class="rv-mnum">${nf(m.V)} <small>${setsWord(m.V)}</small></span>
-            <span class="rv-mnum">${m.hits}×</span>
+            <span class="rv-mnum">${nf(m.hits)}×</span>
             ${pill(m.score, m.band)}
           </button>
           ${open ? `<div class="rv-mdetail">
             <p class="rv-mfull">${esc(m.full)}</p>
             ${vbar(m)}
             <p>${esc(muscleStatus(m))}</p>
+            ${doneMode && plan ? `<p class="rv-mplan">${esc(T(`Your plan: ${nf(plan.byId[m.id].V)} sets, ${nf(plan.byId[m.id].hits)}× a week. Done: ${nf(m.V)} sets, ${nf(m.hits)}× a week.`, `Το πλάνο σου: ${nf(plan.byId[m.id].V)} σετ, ${nf(plan.byId[m.id].hits)}× την εβδομάδα. Έγιναν: ${nf(m.V)} σετ, ${nf(m.hits)}× την εβδομάδα.`))}</p>` : ''}
             ${muscleParts(m, result)}
-            ${m.contrib.length ? `<ul class="rv-contrib">${m.contrib.map((c) => `<li><span>${esc(c.ex.el)} <small>· ${esc(c.program.name)} · ${c.sets} ${setsWord(c.sets)}${c.perWeek > 1 ? ` × ${c.perWeek}` : ''}${c.role < 1 ? T(' · secondary ½', ' · βοηθητικός ½') : ''} · ${c.level ? esc(window.__mxProg.setsText(c.level.cur.sets)) : T('no logged load', 'χωρίς καταγραφή φορτίου')}</small></span><b>${nf(c.weekly)}</b></li>`).join('')}</ul>` : ''}
+            ${m.contrib.length ? `<ul class="rv-contrib">${m.contrib.map((c) => `<li><span>${esc(c.ex.el)} <small>· ${esc(c.program.name)} · ${c.sets} ${setsWord(c.sets)}${c.perWeek !== 1 ? ` × ${nf(c.perWeek)}` : ''}${c.role < 1 ? T(' · secondary ½', ' · βοηθητικός ½') : ''} · ${c.level ? esc(window.__mxProg.setsText(c.level.cur.sets)) : T('no logged load', 'χωρίς καταγραφή φορτίου')}</small></span><b>${nf(c.weekly)}</b></li>`).join('')}</ul>` : ''}
             <div class="actions"><button type="button" class="btn" data-look="${m.id}">${T('Show on the body', 'Δες στο σώμα')}</button><button type="button" class="btn ghost" data-exs="${esc(unitOf(m.ids[0]))}">${T('Exercises for this muscle', 'Ασκήσεις για τον μυ')}</button></div>
           </div>` : ''}
         </li>`;
@@ -949,7 +956,7 @@ function actionLabel(a, progs) {
     return T(`Do “${esc(p?.name)}” ${a.n}×/week`, `Κάνε το «${esc(p?.name)}» ${a.n}×/εβδ.`);
   }
   if (a.type === 'progress') return T('Open Progress tab', 'Άνοιξε την Πρόοδο');
-  if (a.type === 'tab') return a.id === 'goals' ? T('Open Goals', 'Άνοιξε τους Στόχους') : T('Open Body', 'Άνοιξε το Σώμα');
+  if (a.type === 'tab') return a.id === 'goals' ? T('Open Goals', 'Άνοιξε τους Στόχους') : a.id === 'calendar' ? T('Open Calendar', 'Άνοιξε το Ημερολόγιο') : T('Open Body', 'Άνοιξε το Σώμα');
   return '';
 }
 
@@ -1015,13 +1022,13 @@ function sourcesHtml(g) {
     </details>`;
 }
 
-function tabTips(result, progs) {
+function tabTips(result, progs, opts = {}) {
   if (!rv.tips) {
     return `
       <p class="sub">${tipsIntro(result.goal)}</p>
       <div class="actions"><button type="button" class="btn primary" data-showtips>${T('Give me suggestions to improve', 'Δώσε μου προτάσεις βελτίωσης')}</button></div>`;
   }
-  const tips = suggest(result, progs, exById);
+  const tips = suggest(result, progs, exById, opts);
   const shown = rv.allTips ? tips : tips.slice(0, 6);
   const target = targetOf(progs);
   const coach = rv.coach;
@@ -1052,15 +1059,20 @@ function renderReview({ fresh = false, ifChanged = false, scrollTo = null, focus
   const api = progApi();
   const ready = !!api && api.ready();
   const progs = ready ? reviewPrograms() : [];
-  const sig = JSON.stringify([ready, window.__mxProg ? window.__mxProg.sig() : '', window.__mxBody ? window.__mxBody.sig() : '', progs.map((p) => [p.id, p.name, p.perWeek, p.active, p.items.map((it) => [it.name, it.ex, it.sets])])]);
+  const sig = JSON.stringify([ready, window.__mxProg ? window.__mxProg.sig() : '', window.__mxBody ? window.__mxBody.sig() : '', window.__mxCal ? window.__mxCal.sig() : '', progs.map((p) => [p.id, p.name, p.perWeek, p.active, p.items.map((it) => [it.name, it.ex, it.sets])])]);
   if (ifChanged && !fresh && sig === rv.sig && $('#panel > article.review')) return;
   rv.sig = sig;
   if (ready && !rv.opened) {
     rv.opened = true;
     if (progs.length) rv.open.add(progs[0].id);
   }
-  const result = analyze(progs, exById);
+  // το πλάνο όπως είναι γραμμένο και, όταν το Ημερολόγιο καλύπτει ≥ 2 εβδομάδες, ό,τι έγινε στην πράξη
+  const plan = analyze(progs, exById);
+  const cal = ready && window.__mxCal ? window.__mxCal.stats(progs) : null;
+  const done = cal && cal.ready ? analyze(progs, exById, { done: { sessions: cal.sessions, weeks: cal.weeks } }) : null;
+  const result = done && rv.view !== 'plan' ? done : plan;
   lastResult = ready ? result : null;
+  lastPlan = ready ? plan : null; lastDone = done; lastCal = cal;
 
   // η γραμμή «Πίσω» (addons/programs.js) μένει: αλλάζει μόνο το περιεχόμενο του <article>
   let art = $('#panel > article.review');
@@ -1084,23 +1096,37 @@ function renderReview({ fresh = false, ifChanged = false, scrollTo = null, focus
     return;
   }
   const ob = bandForScore(result.overall);
-  const tabs = [['programs', T('Programs', 'Προγράμματα')], ['muscles', T('Muscles', 'Μύες')], ['progress', T('Progress', 'Πρόοδος')], ['body', T('Body', 'Σώμα')], ['goals', T('Goals', 'Στόχοι')], ['tips', T('Suggestions', 'Προτάσεις')]];
+  const tabs = [['programs', T('Programs', 'Προγράμματα')], ['calendar', T('Calendar', 'Ημερολόγιο')], ['muscles', T('Muscles', 'Μύες')], ['progress', T('Progress', 'Πρόοδος')], ['body', T('Body', 'Σώμα')], ['goals', T('Goals', 'Στόχοι')], ['tips', T('Suggestions', 'Προτάσεις')]];
   const nSess = result.weeklySessions;
+  // «Τι έκανες» / «Το πλάνο σου»
+  const period = cal && cal.span >= cal.window ? T('last 4 weeks', 'τελευταίες 4 εβδομάδες') : T(`last ${cal?.span} days`, `τελευταίες ${cal?.span} μέρες`);
+  const pct = cal && cal.adherence != null ? Math.round(100 * cal.adherence) : null;
+  const viewBar = done ? `<div class="rv-view">
+      <div class="seg" role="group" aria-label="${esc(T('Score from', 'Βαθμός από'))}"><button type="button" data-view="done" data-key="view:done" aria-pressed="${result === done}">${T('What you did', 'Τι έκανες')}</button><button type="button" data-view="plan" data-key="view:plan" aria-pressed="${result === plan}">${T('Your plan', 'Το πλάνο σου')}</button></div>
+      <p class="rv-viewnote">${result === done
+    ? T(`Rated on the ${cal.done} sessions you logged in the ${period}${pct != null ? ` (${pct}% of your plan)` : ''}. Your plan as written scores ${nf(plan.overall)}.`, `Βαθμός από τις ${cal.done} προπονήσεις που κατέγραψες τις ${period}${pct != null ? ` (${pct}% του πλάνου)` : ''}. Το πλάνο σου όπως είναι γραμμένο παίρνει ${nf(plan.overall)}.`)
+    : T(`Rated on your plan as written. What you actually did in the ${period} scores ${nf(done.overall)}.`, `Βαθμός του πλάνου όπως είναι γραμμένο. Ό,τι έκανες στην πράξη τις ${period} παίρνει ${nf(done.overall)}.`)}</p>
+    </div>`
+    : `<p class="rv-viewnote">${cal && cal.logged
+      ? T(`Rated on your plan as written. ${cal.daysLeft} more ${cal.daysLeft === 1 ? 'day' : 'days'} in the Calendar and it also rates what you actually did.`, `Βαθμός του πλάνου όπως είναι γραμμένο. Ακόμα ${cal.daysLeft} ${cal.daysLeft === 1 ? 'μέρα' : 'μέρες'} στο Ημερολόγιο και βαθμολογείται και ό,τι έκανες στην πράξη.`)
+      : T('Rated on your plan as written.', 'Βαθμός του πλάνου όπως είναι γραμμένο.')} <button type="button" class="rv-link" data-tab="calendar" data-key="viewcal">${cal && cal.logged ? T('Open the Calendar', 'Άνοιξε το Ημερολόγιο') : T('Log your sessions in the Calendar', 'Κατέγραψε τις προπονήσεις στο Ημερολόγιο')}</button></p>`;
   art.innerHTML = `
     ${eyebrow}
     <div class="rv-head">
       <div class="rv-ring" style="--p:${result.overall / 10};--c:${BANDS[ob].color}" role="img" aria-label="${esc(T(`Overall score ${nf(result.overall)} out of 10`, `Συνολικός βαθμός ${nf(result.overall)} στα 10`))}"><b>${nf(result.overall)}</b><small>/10</small></div>
       <div class="rv-headtxt">
         <h2>${esc(verdict(result.overall, result.goal?.type))}</h2>
-        <p class="sub">${T(`${nSess} ${nSess === 1 ? 'session' : 'sessions'} a week · ${result.weeklySets} sets · ${result.onTarget} of ${result.muscles.length} muscles on target`, `${nSess} ${nSess === 1 ? 'προπόνηση' : 'προπονήσεις'} την εβδομάδα · ${result.weeklySets} σετ · ${result.onTarget} από ${result.muscles.length} μύες στον στόχο`)}</p>
+        <p class="sub">${T(`${nf(nSess)} ${nSess === 1 ? 'session' : 'sessions'} a week · ${result.weeklySets} sets · ${result.onTarget} of ${result.muscles.length} muscles on target`, `${nf(nSess)} ${nSess === 1 ? 'προπόνηση' : 'προπονήσεις'} την εβδομάδα · ${result.weeklySets} σετ · ${result.onTarget} από ${result.muscles.length} μύες στον στόχο`)}</p>
       </div>
     </div>
+    ${viewBar}
     ${rv.flash ? `<p class="rv-flash" role="status">${esc(rv.flash)}</p>` : ''}
     <div class="rv-subs">
       <div><span>${T('Volume', 'Όγκος')}</span>${pill(result.sub.volume, bandForScore(result.sub.volume))}</div>
       <div><span>${T('Frequency', 'Συχνότητα')}</span>${pill(result.sub.frequency, bandForScore(result.sub.frequency))}</div>
       <div><span>${T('Balance', 'Ισορροπία')}</span>${pill(result.sub.balance, bandForScore(result.sub.balance))}</div>
       <div><span>${result.goal?.hold ? T('Loads held', 'Διατήρηση φορτίων') : T('Progression', 'Πρόοδος φορτίου')}</span>${pill(result.sub.overload, bandForScore(result.sub.overload))}</div>
+      ${done && pct != null ? `<button type="button" class="rv-subbtn" data-tab="calendar" data-key="sub:cal"><span>${T('Sessions done', 'Προπονήσεις')}</span><span class="rv-pill" style="background:${BANDS[bandForScore(Math.min(10, pct / 10))].color};color:${BAND_INK[bandForScore(Math.min(10, pct / 10))]}">${pct}%</span></button>` : ''}
       ${result.sub.goals != null ? `<button type="button" class="rv-subbtn" data-tab="goals" data-key="sub:goals"><span>${T('Goals', 'Στόχοι')}</span>${pill(result.sub.goals, bandForScore(result.sub.goals))}</button>` : ''}
     </div>
     <div class="rv-gbars">${result.groups.map((g) => `
@@ -1111,7 +1137,7 @@ function renderReview({ fresh = false, ifChanged = false, scrollTo = null, focus
       </button>`).join('')}</div>
     <div class="rv-tabs" role="tablist" aria-label="${esc(T('Review', 'Αξιολόγηση'))}">${tabs.map(([id, name]) => `<button type="button" role="tab" id="rvtab-${id}" aria-selected="${rv.tab === id}" aria-controls="rvTabpanel" data-tab="${id}" data-key="tab:${id}">${name}</button>`).join('')}</div>
     <div class="rv-tabpanel" id="rvTabpanel" role="tabpanel" aria-labelledby="rvtab-${rv.tab}">
-      ${rv.tab === 'programs' ? tabPrograms(progs) : rv.tab === 'muscles' ? tabMuscles(result) : rv.tab === 'progress' ? '<div id="rvProg"></div>' : rv.tab === 'body' ? '<div id="rvBody"></div>' : rv.tab === 'goals' ? '<div id="rvGoals"></div>' : tabTips(result, progs)}
+      ${rv.tab === 'programs' ? tabPrograms(progs) : rv.tab === 'calendar' ? '<div id="rvCal"></div>' : rv.tab === 'muscles' ? tabMuscles(result, plan) : rv.tab === 'progress' ? '<div id="rvProg"></div>' : rv.tab === 'body' ? '<div id="rvBody"></div>' : rv.tab === 'goals' ? '<div id="rvGoals"></div>' : tabTips(plan, progs, { done, cal })}
     </div>
     <details class="rv-method">
       <summary>${T('How the score works', 'Πώς βγαίνει ο βαθμός')}</summary>
@@ -1123,6 +1149,7 @@ function renderReview({ fresh = false, ifChanged = false, scrollTo = null, focus
         <li>${T('Frequency: each muscle at least twice a week (a session counts when it gives the muscle 1.5 sets or more). With maintenance as your goal, once a week is enough.', 'Συχνότητα: κάθε μυς τουλάχιστον 2 φορές την εβδομάδα (μια προπόνηση μετράει αν δίνει ≥1,5 σετ στον μυ). Με στόχο τη διατήρηση αρκεί 1 φορά την εβδομάδα.')}</li>
         <li>${T('Distribution: up to about 10 sets for the same muscle in one session.', 'Κατανομή: έως ~10 σετ για τον ίδιο μυ σε μία προπόνηση.')}</li>
         <li>${T('Muscle score, from all the review tabs: 85% sets & frequency (Programs tab: 70% volume + 25% frequency + 5% distribution) + 15% load progression of the exercises that train it (Progress tab, weighted by their sets). A measurement that has not grown for 6+ weeks while your goal is muscle gain (Body tab) takes 0.5 off. Group score = average of its muscles, with the big muscles counting three times.', 'Βαθμός μυός, από όλες τις καρτέλες της αξιολόγησης: 85% σετ & συχνότητα (καρτέλα Προγράμματα: 70% όγκος + 25% συχνότητα + 5% κατανομή) + 15% πρόοδος φορτίου των ασκήσεων που τον δουλεύουν (καρτέλα Πρόοδος, με βάρος τα σετ τους). Μια περιφέρεια που δεν μεγαλώνει 6+ εβδομάδες ενώ ο στόχος σου είναι η μυϊκή ανάπτυξη (καρτέλα Σώμα) αφαιρεί 0,5. Ομάδα = μέσος όρος των μυών της, με τους μεγάλους μύες να μετράνε τριπλά.')}</li>
+        <li>${T('What you did and your plan: once your Calendar tab covers 2 weeks, the score is worked out twice. “What you did” applies the same rules (sets and times a week per muscle, bones, workouts a week) to the sessions you logged in the last 4 weeks, as a weekly average; “Your plan” rates the plan as written. Sessions done = sessions logged ÷ sessions in your plan; it is shown on its own and not added again, because the missed sets already lower “What you did”.', 'Τι έκανες και το πλάνο σου: μόλις η καρτέλα Ημερολόγιο καλύψει 2 εβδομάδες, ο βαθμός βγαίνει δύο φορές. Το «Τι έκανες» εφαρμόζει τους ίδιους κανόνες (σετ και φορές την εβδομάδα ανά μυ, οστά, προπονήσεις την εβδομάδα) στις προπονήσεις που κατέγραψες τις τελευταίες 4 εβδομάδες, ως μέσο όρο ανά εβδομάδα· το «Το πλάνο σου» βαθμολογεί το πλάνο όπως είναι γραμμένο. Προπονήσεις = όσες καταγράφηκαν ÷ όσες έχει το πλάνο σου· φαίνεται χωριστά και δεν προστίθεται ξανά, γιατί τα σετ που χάθηκαν ήδη χαμηλώνουν το «Τι έκανες».')}</li>
         <li>${T('Overall score = 87% the muscles + 13% balance (push/pull, quads/hamstrings, upper/lower body).', 'Συνολικός βαθμός = 87% οι μύες + 13% ισορροπία (ώθηση/έλξη, τετρακέφαλοι/οπίσθιοι, άνω/κάτω σώμα).')}</li>
         <li>${T('Goals: once you choose a goal or add body data (Goals and Body tabs), 10% of the score is how well the plan fits your goal: workouts a week, volume, loads and bone loading for that goal, and, once you have measurements over 2+ weeks, whether your weight is moving at the right pace for it. With muscle gain, your target weight sets that pace: a small surplus when it is above your weight, a stable weight when it is the same, and building muscle while slowly losing fat when it is below.', 'Στόχοι: μόλις διαλέξεις στόχο ή προσθέσεις στοιχεία σώματος (καρτέλες Στόχοι και Σώμα), το 10% του βαθμού είναι πόσο ταιριάζει το πρόγραμμα στον στόχο σου: προπονήσεις την εβδομάδα, όγκος, φορτία και φόρτιση οστών για αυτόν τον στόχο και, όταν υπάρχουν μετρήσεις 2+ εβδομάδων, αν το βάρος σου κινείται με τον σωστό ρυθμό γι’ αυτόν. Στη μυϊκή ανάπτυξη τον ρυθμό τον ορίζει το βάρος-στόχος: μικρό πλεόνασμα όταν είναι πάνω από το βάρος σου, σταθερό βάρος όταν είναι το ίδιο και μύες με αργή απώλεια λίπους όταν είναι κάτω.')}</li>
         <li>${T('Bones: fat, muscle and bone add up to 100% of your body (Body tab), and the bone figure of a home scale is an estimate, not a measurement of bone density. The review checks what does protect bone: how many sessions a week include heavy lifts for the legs, hips and back (bone guidelines ask for 2–3). This is part of the Goals figure, and the suggestions add bone advice for your goal.', 'Οστά: λίπος, μύες και οστά κάνουν το 100% του σώματος (καρτέλα Σώμα), και το νούμερο των οστών σε μια οικιακή ζυγαριά είναι εκτίμηση, όχι μέτρηση οστικής πυκνότητας. Η αξιολόγηση ελέγχει αυτό που πράγματι προστατεύει τα οστά: πόσες προπονήσεις την εβδομάδα έχουν βαριές ασκήσεις για πόδια, ισχίο και πλάτη (οι οδηγίες για τα οστά ζητούν 2–3). Μετράει μέσα στον δείκτη «Στόχοι», και οι προτάσεις προσθέτουν συμβουλές για τα οστά ανάλογα με τον στόχο σου.')}</li>
@@ -1130,6 +1157,7 @@ function renderReview({ fresh = false, ifChanged = false, scrollTo = null, focus
       </ul>
     </details>`;
   if (window.__mxProg && rv.tab === 'progress') window.__mxProg.mountTab(art.querySelector('#rvProg'), progs);
+  if (window.__mxCal && rv.tab === 'calendar') window.__mxCal.mountTab(art.querySelector('#rvCal'), progs);
   if (window.__mxBody && rv.tab === 'body') window.__mxBody.mountTab(art.querySelector('#rvBody'), { sessions: result.weeklySessions });
   if (window.__mxBody && rv.tab === 'goals') window.__mxBody.mountGoals(art.querySelector('#rvGoals'), { sessions: result.weeklySessions }, result.bodyFit);
   rv.flash = '';
@@ -1161,6 +1189,7 @@ async function onReviewClick(e) {
   const d = t.dataset;
   const p = programOf(t);
   const api = progApi();
+  if (d.view) { rv.view = d.view; renderReview(); return; }
   if (d.tab) { rv.tab = d.tab; renderReview(); return; }
   if (d.group) { rv.tab = 'muscles'; renderReview({ scrollTo: `#rvg-${d.group}` }); return; }
   if ('toggle' in d && p) {
@@ -1295,7 +1324,7 @@ async function runCoach() {
   rv.coach = { status: 'thinking', text: '' };
   renderReview({ scrollTo: '.rv-coach' });
   try {
-    const text = await coachReview(summaryText(lastResult, reviewPrograms(), exById), {
+    const text = await coachReview(summaryText(lastPlan || lastResult, reviewPrograms(), exById, { done: lastDone, cal: lastCal }), {
       signal: ctl.signal,
       again,
       goal: lastResult.goal,

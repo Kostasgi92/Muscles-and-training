@@ -676,6 +676,12 @@ button { cursor: pointer; }
 .rv-gbar b { text-align: right; font-variant-numeric: tabular-nums; }
 .rv-tabs { display: flex; flex-wrap: wrap; gap: 0 2px; margin: 18px 0 12px; border-bottom: 1px solid var(--line); }
 .rv-subbtn { border: none; font: inherit; color: inherit; text-align: left; cursor: pointer; }
+/* «Τι έκανες» / «Το πλάνο σου» (καρτέλα Ημερολόγιο) */
+.rv-view { margin-top: 12px; }
+.rv-view .seg { display: inline-flex; }
+.rv-viewnote { margin: 6px 0 0; font-size: .82rem; color: var(--ink-2); }
+.rv-viewnote .rv-link { padding: 0; font-size: inherit; }
+.rv-mplan { font-size: .84rem; color: var(--ink-2); }
 .rv-subbtn:hover { outline: 1.5px solid var(--line); }
 .rv-tabs button {
   border: none;
@@ -992,4 +998,5 @@ button { cursor: pointer; }
 <script src="app.js" defer></script>
 <script src="progress.js" defer></script>
 <script src="body.js" defer></script>
+<script src="calendar.js" defer></script>
 <script src="programs.js" defer></script>

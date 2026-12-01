@@ -16,6 +16,8 @@ export const EVIDENCE = [
       cite: 'Refalo et al., Sports Med 2023', url: 'https://pmc.ncbi.nlm.nih.gov/articles/PMC9935748' },
     { say: T('Training regularly matters more than any single variable of the program.', 'Η τακτική προπόνηση μετράει περισσότερο από οποιαδήποτε επιμέρους μεταβλητή του προγράμματος.'),
       cite: T('American College of Sports Medicine, position stand on resistance training, 2026', 'American College of Sports Medicine, θέση για την προπόνηση με αντίσταση, 2026'), url: 'https://acsm.org/resistance-training-guidelines-update-2026/' },
+    { say: T('Breaks of 3 weeks after every 6 weeks of training gave the same muscle growth over 6 months as training without breaks. It was a small trial in young men, so the app only mentions it and does not score breaks.', 'Διακοπές 3 εβδομάδων μετά από κάθε 6 εβδομάδες προπόνησης έδωσαν την ίδια μυϊκή ανάπτυξη σε 6 μήνες με την προπόνηση χωρίς διακοπές. Ήταν μικρή μελέτη σε νέους άνδρες, οπότε η εφαρμογή απλώς το αναφέρει και δεν βαθμολογεί τα διαλείμματα.'),
+      cite: 'Ogasawara et al., Eur J Appl Physiol 2013', url: 'https://doi.org/10.1007/s00421-012-2511-9' },
   ] },
   { group: T('Muscle gain', 'Μυϊκή ανάπτυξη'), goals: ['bulk'], items: [
     { say: T('Protein above about 1.6 g per kg of body weight a day adds no further muscle for most people.', 'Πρωτεΐνη πάνω από περίπου 1,6 g ανά κιλό σωματικού βάρους την ημέρα δεν προσθέτει άλλους μύες στους περισσότερους.'),

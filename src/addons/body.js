@@ -305,22 +305,25 @@
     const gi = goalInfo(mt);
     if (!gi.engaged || !ctx.sessions) return null;
     const t = gi.type, gt = goalType();
+    // S μπορεί να είναι μέσος όρος εβδομάδων (Ημερολόγιο, π.χ. 3,3): ενδιάμεσες τιμές βαθμολογούνται αναλογικά
     const S = ctx.sessions;
+    const lerp = (pts) => { if (S >= pts[0][0]) return pts[0][1]; for (let i = 1; i < pts.length; i++) { const [x1, y1] = pts[i - 1], [x0, y0] = pts[i]; if (S >= x0) return y0 + ((y1 - y0) * (S - x0)) / (x1 - x0); } return 0; };
     const reasons = [];
     let sess, sessWhy;
     if (t === 'maintain') {
-      sess = S >= 2 ? 10 : gt.freq === 1 ? 8 : 5;
+      sess = gt.freq === 1 ? lerp([[2, 10], [1, 8], [0, 0]]) : lerp([[2, 10], [1, 5], [0, 0]]);
       sessWhy = S >= 2 ? T('enough to keep what you have', 'αρκετές για να κρατήσεις ό,τι έχεις')
         : gt.freq === 1 ? T('one can hold your muscle if the loads stay the same; a second one makes it safer', 'μία μπορεί να κρατήσει τους μύες αν τα φορτία μείνουν ίδια· μια δεύτερη το κάνει πιο σίγουρο')
           : T('after 60, muscle needs 2 workouts a week to hold', 'μετά τα 60 οι μύες θέλουν 2 προπονήσεις την εβδομάδα για να κρατηθούν');
     } else if (t === 'cut') {
-      sess = S >= 3 ? 10 : S === 2 ? 6.5 : 3.5;
+      sess = lerp([[3, 10], [2, 6.5], [1, 3.5], [0, 0]]);
       sessWhy = sess >= 9 ? T('enough for this goal', 'αρκετές για τον στόχο') : T('aim for at least 3 to keep muscle and burn more', 'στόχευσε τουλάχιστον 3, για να κρατήσεις μύες και να καις περισσότερο');
     } else {
-      sess = S >= 4 ? 10 : S === 3 ? 9 : S === 2 ? 6.5 : 3.5;
+      sess = lerp([[4, 10], [3, 9], [2, 6.5], [1, 3.5], [0, 0]]);
       sessWhy = sess >= 9 ? T('enough for this goal', 'αρκετές για τον στόχο') : T('aim for 3–4 to grow', 'στόχευσε 3–4 για ανάπτυξη');
     }
-    reasons.push([sess, T(`${S} ${S === 1 ? 'workout' : 'workouts'} a week`, `${S} ${S === 1 ? 'προπόνηση' : 'προπονήσεις'} την εβδομάδα`), sessWhy]);
+    if (S < 1) sessWhy = T('less than one a week on average: even keeping muscle takes about one', 'λιγότερες από μία την εβδομάδα κατά μέσο όρο: ακόμα και η διατήρηση των μυών θέλει περίπου μία');
+    reasons.push([sess, T(`${nf(S)} ${S === 1 ? 'workout' : 'workouts'} a week`, `${nf(S)} ${S === 1 ? 'προπόνηση' : 'προπονήσεις'} την εβδομάδα`), sessWhy]);
     const vol = ctx.volume;
     const nSets = Math.round(10 * gt.sets);
     reasons.push([vol, T('Weekly volume', 'Εβδομαδιαίος όγκος'), t === 'cut' ? T('keep the 10+ hard sets per muscle of a growth plan: in diet studies that kept them, little or no muscle was lost', 'κράτα τα 10+ σκληρά σετ ανά μυ ενός προγράμματος ανάπτυξης: στις μελέτες με δίαιτα που τα κράτησαν χάθηκαν ελάχιστοι ή καθόλου μύες')
@@ -341,10 +344,11 @@
     // την υγεία των οστών (2004) ζητά ασκήσεις με αντίσταση 2–3 φορές την εβδομάδα· μετράει 10% στο ταίριασμα.
     if (ctx.bone) {
       const bs = ctx.bone.sessions, need = ctx.bone.target;
-      const bScore = bs >= need ? 10 : bs === 1 ? 6 : 2;
+      const bScore = bs >= need ? 10 : bs >= 1 ? 6 + (4 * (bs - 1)) / (need - 1) : 2 + 4 * bs;
       reasons.push([bScore, T('Bone loading', 'Φόρτιση οστών'), bs >= need
-        ? T(`${bs} sessions a week load your hips and spine with heavy lifts (bone guidelines: 2–3)`, `${bs} προπονήσεις την εβδομάδα φορτώνουν ισχίο και σπονδυλική στήλη με βαριές ασκήσεις (οδηγίες για τα οστά: 2–3)`)
+        ? T(`${nf(bs)} sessions a week load your hips and spine with heavy lifts (bone guidelines: 2–3)`, `${nf(bs)} προπονήσεις την εβδομάδα φορτώνουν ισχίο και σπονδυλική στήλη με βαριές ασκήσεις (οδηγίες για τα οστά: 2–3)`)
         : bs === 1 ? T('only 1 session a week loads your hips and spine with heavy lifts; bone guidelines ask for 2–3', 'μόνο 1 προπόνηση την εβδομάδα φορτώνει ισχίο και σπονδυλική στήλη με βαριές ασκήσεις· οι οδηγίες για τα οστά ζητούν 2–3')
+        : bs > 0 ? T(`only ${nf(bs)} sessions a week on average load your hips and spine with heavy lifts; bone guidelines ask for 2–3`, `μόνο ${nf(bs)} προπονήσεις την εβδομάδα κατά μέσο όρο φορτώνουν ισχίο και σπονδυλική στήλη με βαριές ασκήσεις· οι οδηγίες για τα οστά ζητούν 2–3`)
           : T('no session has heavy leg, hip or standing lifts; bone guidelines ask for 2–3 a week', 'καμία προπόνηση δεν έχει βαριές ασκήσεις ποδιών, ισχίου ή όρθιες· οι οδηγίες για τα οστά ζητούν 2–3 την εβδομάδα')]);
       align = 0.9 * align + 0.1 * bScore;
     }

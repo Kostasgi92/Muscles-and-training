@@ -14,6 +14,11 @@ Standing rules from the owner for the review and its suggestions (keep them when
    sessions a week with heavy lifts for the legs, hips and back (`BONE_LIFTS` in `src/review.js`), and bone advice per goal.
    A home scale's bone figure is an estimate, not bone density: never present it as a diagnosis.
 
+4. **Plan vs what was done.** The Calendar tab (`src/addons/calendar.js`, doc `__cal`) records the program done (or planned)
+   each day. With 2+ weeks logged, `analyze(..., { done })` applies the same rules to the sessions of the last 4 weeks
+   ("What you did"); the plan as written stays available ("Your plan"). Don't add a separate adherence weight on top:
+   missed sessions already lower the sets and times a week.
+
 Words: "sections" are Map, Review and Programs; "tabs" are what a section contains.
 
 Build with `node tools/build-app.mjs` (output in `dist/`, which is committed). All texts are bilingual: `T(en, el)`.

@@ -111,7 +111,8 @@ export const capOf = (m) => m.cap ?? RULES.sessionCap;
 export const minOf = (m) => m.min ?? (m.w <= 1 ? RULES.minorMin : RULES.min);
 export const volScore = (V, min = RULES.min, max = RULES.max) => (V <= 0 ? 0 : V < min ? (10 * V) / min : V <= max ? 10 : Math.max(6, 10 - (V - max) * 0.25));
 // fq: πόσες φορές την εβδομάδα θέλει ο μυς με τον στόχο του χρήστη (ανάπτυξη/απώλεια λίπους 2, διατήρηση 1)
-export const freqScore = (hits, V, fq = RULES.freqTarget) => (V <= 0 ? 0 : hits >= fq ? 10 : hits === 1 ? 5 : 3);
+// hits μπορεί να είναι κλασματικό (μέσος όρος εβδομάδων από το Ημερολόγιο): 1 → 5, 2 → 10, ενδιάμεσα αναλογικά
+export const freqScore = (hits, V, fq = RULES.freqTarget) => (V <= 0 ? 0 : hits >= fq ? 10 : hits >= 1 ? 5 + (5 * (hits - 1)) / (fq - 1) : 3 + 2 * hits);
 export const distScore = (maxS, cap = RULES.sessionCap) => (maxS <= cap ? 10 : Math.max(4, 10 - (maxS - cap) * 0.75));
 
 export function muscleScore(V, hits, maxS, min = RULES.min, max = RULES.max, cap = RULES.sessionCap, fq = RULES.freqTarget) {
@@ -148,13 +149,33 @@ const wmean = (rows, key) => {
 };
 
 // programs: [{id, name, perWeek, active, items: [{ex, sets}]}] — ex: id άσκησης (null = δεν αναγνωρίστηκε, δεν μετράει)
-export function analyze(programs, exById) {
-  const active = programs.filter((p) => p.active && p.perWeek > 0 && p.items.some((it) => exById.has(it.ex) && it.sets > 0));
-  // κάθε επανάληψη ενός προγράμματος μέσα στην εβδομάδα = μία προπόνηση
+// opts.done = {sessions: [{date, pids}], weeks}: οι προπονήσεις που έγιναν στην πράξη (καρτέλα Ημερολόγιο). Τότε οι ίδιοι
+// κανόνες εφαρμόζονται σε ό,τι έγινε, ως μέσος όρος ανά εβδομάδα: σετ, φορές την εβδομάδα, οστά, προπονήσεις.
+export function analyze(programs, exById, opts = {}) {
+  const hasEx = (p) => p.items.some((it) => exById.has(it.ex) && it.sets > 0);
+  const done = opts.done && opts.done.weeks > 0 ? opts.done : null;
+  let active, scale = 1;
   const sessions = [];
-  for (const p of active) {
-    for (let k = 0; k < p.perWeek; k++) sessions.push({ program: p, sets: new Map(), total: 0, bone: 0 });
+  if (done) {
+    // μία προπόνηση ανά μέρα (δύο προγράμματα την ίδια μέρα = μία προπόνηση με όλες τις ασκήσεις τους)
+    const byId = new Map(programs.map((p) => [p.id, p]));
+    const count = new Map();
+    for (const d of done.sessions) {
+      const progs = d.pids.map((id) => byId.get(id)).filter((p) => p && hasEx(p));
+      if (!progs.length) continue;
+      progs.forEach((p) => count.set(p.id, (count.get(p.id) || 0) + 1));
+      sessions.push({ program: progs[0], programs: progs, date: d.date, sets: new Map(), total: 0, bone: 0 });
+    }
+    scale = 1 / done.weeks;
+    active = [...count.keys()].map((id) => ({ ...byId.get(id), active: true, perWeek: count.get(id) * scale }));
+  } else {
+    active = programs.filter((p) => p.active && p.perWeek > 0 && hasEx(p));
+    // κάθε επανάληψη ενός προγράμματος μέσα στην εβδομάδα = μία προπόνηση
+    for (const p of active) {
+      for (let k = 0; k < p.perWeek; k++) sessions.push({ program: p, programs: [p], sets: new Map(), total: 0, bone: 0 });
+    }
   }
+  const r2 = (x) => Math.round(x * 100) / 100;
   // καρτέλα Στόχοι (addons/body.js): ο κύριος στόχος αλλάζει τα σετ και τις φορές την εβδομάδα που χρειάζεται κάθε μυς
   const bodyApi = typeof window !== 'undefined' ? window.__mxBody : null;
   const goal = bodyApi && bodyApi.goalType ? bodyApi.goalType() : null;
@@ -162,7 +183,7 @@ export function analyze(programs, exById) {
   const fq = goal ? goal.freq : RULES.freqTarget;
   const muscles = SCORED.map((m) => ({ ...m, min: Math.max(3, Math.round(minOf(m) * gk)), baseMin: minOf(m), freqTarget: fq, V: 0, hits: 0, maxS: 0, contrib: [] }));
   for (const s of sessions) {
-    for (const it of s.program.items) {
+    for (const it of s.programs.flatMap((p) => p.items)) {
       const ex = exById.get(it.ex);
       if (!ex || !(it.sets > 0)) continue;
       s.total += it.sets;
@@ -189,10 +210,12 @@ export function analyze(programs, exById) {
   for (const m of muscles) {
     for (const s of sessions) {
       const v = s.sets.get(m.id) ?? 0;
-      m.V += v;
-      if (v >= RULES.hit) m.hits++;
+      m.V += v * scale;
+      if (v >= RULES.hit) m.hits += scale;
       m.maxS = Math.max(m.maxS, v);
     }
+    m.V = r2(m.V);
+    m.hits = r2(m.hits);
     m.max = maxOf(m);
     m.cap = capOf(m);
     m.vol = volScore(m.V, m.min, m.max);
@@ -250,9 +273,10 @@ export function analyze(programs, exById) {
   const overload = prog ? prog.overload(active, exById) : null;
   // ταίριασμα με το σώμα και τους στόχους (addons/body.js): όταν υπάρχουν στοιχεία, μετράει 10%
   // οστά: προπονήσεις της εβδομάδας με βαριές ασκήσεις που φορτώνουν ισχίο και σπονδυλική στήλη
-  const bone = { sessions: sessions.filter((s) => s.bone >= BONE_RULE.sets).length, sets: sessions.reduce((a, s) => a + s.bone, 0), target: BONE_RULE.sessions };
+  const bone = { sessions: r2(sessions.filter((s) => s.bone >= BONE_RULE.sets).length * scale), sets: r2(sessions.reduce((a, s) => a + s.bone, 0) * scale), target: BONE_RULE.sessions };
+  const weeklySessions = Math.round(sessions.length * scale * 10) / 10;
   const bodyFit = bodyApi && sessions.length ? bodyApi.fit({
-    sessions: sessions.length, volume: wmean(muscles, 'vol'), overload: overload ? overload.score : null,
+    sessions: weeklySessions, volume: wmean(muscles, 'vol'), overload: overload ? overload.score : null,
     maxSession: sessions.reduce((a, s) => Math.max(a, s.total), 0), groups, bone,
   }) : null;
   let overall = sessions.length ? (overload ? 0.87 * musclePart + 0.13 * balance : 0.85 * musclePart + 0.15 * balance) : 0;
@@ -264,8 +288,10 @@ export function analyze(programs, exById) {
     bone,
     goal,
     sessions,
-    weeklySessions: sessions.length,
-    weeklySets: sessions.reduce((a, s) => a + s.total, 0),
+    mode: done ? 'done' : 'plan',
+    weeks: done ? done.weeks : null,
+    weeklySessions,
+    weeklySets: Math.round(sessions.reduce((a, s) => a + s.total, 0) * scale),
     muscles,
     byId,
     groups,
@@ -322,7 +348,8 @@ export const fmt = (x) => (Math.round(x * 10) / 10).toLocaleString(LANG === 'en'
 
 // Λίστα προτάσεων με σειρά προτεραιότητας.
 // Κάθε πρόταση: {kind, muscle?, title, text, actions: [{type:'add', ex, sets} | {type:'template', id} | {type:'perweek', program, n}]}
-export function suggest(result, programs, exById) {
+// opts = {done, cal}: η ανάλυση όσων έγιναν και τα στοιχεία της καρτέλας Ημερολόγιο (addons/calendar.js stats)
+export function suggest(result, programs, exById, opts = {}) {
   const used = new Set(programs.filter((p) => p.active).flatMap((p) => p.items.map((it) => it.ex)).filter(Boolean));
   const out = [];
   const sessions = result.weeklySessions;
@@ -532,11 +559,86 @@ export function suggest(result, programs, exById) {
       actions: ex ? [{ type: 'add', ex, sets: 3 }] : [],
     });
   }
+  // 11. Ημερολόγιο: τι έγινε στην πράξη σε σχέση με το πλάνο (οι σημαντικές πρώτες, οι υπόλοιπες μετά τις 3 πρώτες)
+  const ct = calendarTips(result, opts.done || null, opts.cal || null, programs);
+  const top = ct.filter((x) => x.at === 'top').map((x) => x.tip);
+  const mid = ct.filter((x) => x.at === 'mid').map((x) => x.tip);
+  out.unshift(...top);
+  out.splice(Math.min(3 + top.length, out.length), 0, ...mid);
+  out.push(...ct.filter((x) => x.at === 'end').map((x) => x.tip));
   return out;
 }
 
-// Σύνοψη για το Claude (γνώμη προπονητή)
-export function summaryText(result, programs, exById) {
+// Προτάσεις από την καρτέλα Ημερολόγιο, προσαρμοσμένες στον κύριο στόχο.
+// Οι ίδιοι κανόνες (σετ ανά μυ, φορές την εβδομάδα, οστά) εφαρμόζονται σε ό,τι έγινε· η έρευνα αφορά τα σετ που γίνονται.
+// Η παύση: σε μικρή μελέτη, 3 εβδομάδες διακοπής ανά 6 εβδομάδες προπόνησης έδωσαν την ίδια ανάπτυξη με τη συνεχή
+// προπόνηση (Ogasawara 2013)· δεν μπαίνει στον βαθμό, είναι μόνο ενημέρωση.
+function calendarTips(plan, done, cal, programs) {
+  const out = [];
+  const gtype = plan.goal ? plan.goal.type : 'bulk';
+  const toCal = [{ type: 'tab', id: 'calendar' }];
+  if (!cal || !cal.logged) {
+    out.push({ at: 'end', tip: { kind: 'calendar', title: T('Log your sessions in the Calendar tab', 'Κατέγραψε τις προπονήσεις σου στην καρτέλα Ημερολόγιο'),
+      text: T('The review now rates your plan as written. Tick the days you train in the Calendar tab: after 2 weeks it also rates what you actually did, and the suggestions show which missed sessions matter most for your goal.', 'Η αξιολόγηση βαθμολογεί τώρα το πλάνο σου όπως είναι γραμμένο. Σημείωσε τις μέρες που προπονείσαι στην καρτέλα Ημερολόγιο: μετά από 2 εβδομάδες βαθμολογεί και ό,τι έκανες στην πράξη, και οι προτάσεις δείχνουν ποιες χαμένες προπονήσεις μετράνε περισσότερο για τον στόχο σου.'), actions: toCal } });
+    return out;
+  }
+  // μεγάλο κενό από την τελευταία προπόνηση
+  if (cal.gap != null && cal.gap >= 8) {
+    out.push({ at: 'top', tip: { kind: 'calendar', title: T(`No session logged for ${cal.gap} days`, `Καμία προπόνηση εδώ και ${cal.gap} μέρες`),
+      text: T('If you trained, log it in the Calendar so the review sees it. If you took a break: breaks of up to about 3 weeks cost little. In a small trial, 3-week breaks every 6 weeks gave the same muscle growth over 6 months as training without breaks. ', 'Αν προπονήθηκες, κατέγραψέ το στο Ημερολόγιο για να το βλέπει η αξιολόγηση. Αν έκανες διάλειμμα: διαλείμματα έως περίπου 3 εβδομάδες κοστίζουν λίγο. Σε μικρή μελέτη, διακοπές 3 εβδομάδων κάθε 6 εβδομάδες έδωσαν την ίδια μυϊκή ανάπτυξη σε 6 μήνες με την προπόνηση χωρίς διακοπές. ')
+        + (gtype === 'cut' ? T('While you diet, training is what tells your body to keep its muscle: get back to at least 3 sessions a week.', 'Όσο κάνεις δίαιτα, η προπόνηση είναι αυτό που κρατά τους μύες σου: γύρνα σε τουλάχιστον 3 προπονήσεις την εβδομάδα.')
+          : gtype === 'maintain' ? T('For maintenance, about one session per muscle a week is enough to hold your muscle: start with that.', 'Για διατήρηση, περίπου μία προπόνηση ανά μυ την εβδομάδα αρκεί για να κρατήσεις τους μύες σου: ξεκίνα με αυτό.')
+            : T('Pick up your plan where you left it: growth continues once training does.', 'Συνέχισε το πλάνο σου από εκεί που το άφησες: η ανάπτυξη συνεχίζεται μόλις συνεχιστεί η προπόνηση.')),
+      actions: toCal } });
+  }
+  if (!cal.ready || !done) return out;
+  const period = cal.span >= cal.window ? T('last 4 weeks', 'τελευταίες 4 εβδομάδες') : T(`last ${cal.span} days`, `τελευταίες ${cal.span} μέρες`);
+  // μύες που το πλάνο καλύπτει αλλά οι προπονήσεις που έγιναν όχι
+  const short = done.muscles.filter((m) => m.w >= 2 && m.V < m.min && plan.byId[m.id].V >= m.min).sort((a, b) => b.w - a.w || a.V - b.V);
+  const list = (arr, k = 5) => arr.slice(0, k).map((m) => `${m.name} ${fmt(m.V)}/${m.min}`).join(', ') + (arr.length > k ? T(' and more', ' και άλλοι') : '');
+  // 1. λιγότερες προπονήσεις από το πλάνο
+  if (cal.adherence != null && cal.adherence < 0.85) {
+    const pct = Math.round(100 * cal.adherence);
+    out.push({ at: cal.adherence < 0.7 ? 'top' : 'mid', tip: { kind: 'calendar',
+      title: T(`Sessions done: ${cal.done} of ${Math.round(cal.planned)} in your plan (${pct}%)`, `Προπονήσεις: ${cal.done} από ${Math.round(cal.planned)} του πλάνου (${pct}%)`),
+      text: T(`In the ${period} you trained about ${fmt(cal.perWeekDone)} times a week; your plan has ${cal.plannedPerWeek}. `, `Τις ${period} προπονήθηκες περίπου ${fmt(cal.perWeekDone)} φορές την εβδομάδα· το πλάνο σου έχει ${cal.plannedPerWeek}. `)
+        + (short.length ? T(`Because of the missed sessions these muscles fall below their weekly target (sets done / target): ${list(short)}. `, `Λόγω των χαμένων προπονήσεων αυτοί οι μύες πέφτουν κάτω από τον εβδομαδιαίο στόχο (σετ που έγιναν / στόχος): ${list(short)}. `)
+          : T('Even so, every muscle still reaches its weekly target for your goal. ', 'Παρόλα αυτά, κάθε μυς φτάνει ακόμα τον εβδομαδιαίο στόχο για τον στόχο σου. '))
+        + (gtype === 'cut' ? T('While you diet, the sessions you actually do are what protect your muscle: keep at least 3 a week, and if fewer fit, move the key exercises into the sessions you do.', 'Όσο κάνεις δίαιτα, οι προπονήσεις που γίνονται είναι αυτές που προστατεύουν τους μύες σου: κράτα τουλάχιστον 3 την εβδομάδα και, αν χωράνε λιγότερες, μετέφερε τις βασικές ασκήσεις σε αυτές που κάνεις.')
+          : gtype === 'maintain' ? T('For maintenance, one session per muscle a week can hold your muscle if the loads stay the same, so a shorter plan you do every week works better than a longer one you skip.', 'Για διατήρηση, μία προπόνηση ανά μυ την εβδομάδα μπορεί να κρατήσει τους μύες αν τα φορτία μένουν ίδια, οπότε ένα συντομότερο πλάνο που κάνεις κάθε εβδομάδα δουλεύει καλύτερα από ένα μεγαλύτερο που χάνεις.')
+            : T('Muscle grows with the sets you actually do. Fit the missed sessions back in, or change your plan to the number of sessions you can keep every week, so each muscle still gets about 10 sets over 2 sessions.', 'Οι μύες μεγαλώνουν με τα σετ που γίνονται στην πράξη. Βάλε ξανά τις χαμένες προπονήσεις ή άλλαξε το πλάνο στον αριθμό προπονήσεων που μπορείς να κρατάς κάθε εβδομάδα, ώστε κάθε μυς να παίρνει περίπου 10 σετ σε 2 προπονήσεις.')),
+      actions: toCal } });
+  }
+  // 2. πρόγραμμα που γίνεται λιγότερο από τις μισές φορές
+  const skipped = cal.perProgram.filter((p) => p.planned >= 1.5 && p.done / p.planned < 0.5).sort((a, b) => a.done / a.planned - b.done / b.planned).slice(0, 2);
+  for (const sp of skipped) {
+    const prog = programs.find((p) => p.id === sp.id);
+    const dep = plan.muscles.filter((m) => m.w >= 2 && m.V > 0)
+      .map((m) => ({ m, share: m.contrib.filter((c) => c.program.id === sp.id).reduce((a, c) => a + c.weekly, 0) / m.V }))
+      .filter((x) => x.share >= 0.4).sort((a, b) => b.share - a.share).map((x) => x.m);
+    const boneDay = !!prog && prog.items.some((it) => BONE_LIFTS.has(it.ex) && it.sets > 0) && done.bone.sessions < BONE_RULE.sessions;
+    out.push({ at: 'mid', tip: { kind: 'calendar', title: T(`“${sp.name}”: done ${sp.done} of ${Math.round(sp.planned)} times`, `«${sp.name}»: έγινε ${sp.done} από ${Math.round(sp.planned)} φορές`),
+      text: (dep.length ? T(`It gives most of the weekly sets for ${dep.slice(0, 5).map((m) => m.name).join(', ')}. `, `Δίνει τα περισσότερα εβδομαδιαία σετ σε: ${dep.slice(0, 5).map((m) => m.name).join(', ')}. `) : '')
+        + (boneDay ? T('It is also one of the days that load your bones with heavy lifts. ', 'Είναι επίσης από τις μέρες που φορτώνουν τα οστά σου με βαριές ασκήσεις. ') : '')
+        + (gtype === 'maintain' ? T('For maintenance it is enough to do it about once a week, even shortened: keep it in your week.', 'Για διατήρηση αρκεί να γίνεται περίπου μία φορά την εβδομάδα, ακόμα και πιο σύντομο: κράτα το στην εβδομάδα σου.')
+          : gtype === 'cut' ? T('While you diet these muscles need it to keep their size: fit it back in, or move its main exercises into the days you do train.', 'Όσο κάνεις δίαιτα, αυτοί οι μύες το χρειάζονται για να κρατήσουν το μέγεθός τους: βάλ’ το ξανά ή μετέφερε τις βασικές του ασκήσεις στις μέρες που προπονείσαι.')
+            : T('These muscles need it to grow: fit it back in, or move its main exercises into the days you do train.', 'Αυτοί οι μύες το χρειάζονται για να μεγαλώσουν: βάλ’ το ξανά ή μετέφερε τις βασικές του ασκήσεις στις μέρες που προπονείσαι.')),
+      actions: toCal } });
+  }
+  // 3. πρόγραμμα που γίνεται πιο συχνά από όσο λέει το πλάνο: να ενημερωθεί το πλάνο
+  const more = cal.perProgram.filter((p) => p.perWeek > 0 && p.done / cal.weeks >= p.perWeek + 0.75).slice(0, 1);
+  for (const mp of more) {
+    const n = Math.min(6, Math.round(mp.done / cal.weeks));
+    out.push({ at: 'end', tip: { kind: 'calendar', title: T(`“${mp.name}”: about ${n}× a week, your plan says ${mp.perWeek}×`, `«${mp.name}»: περίπου ${n}× την εβδομάδα, το πλάνο λέει ${mp.perWeek}×`),
+      text: T('Update the plan so that “Your plan” matches what you do. ', 'Ενημέρωσε το πλάνο ώστε το «Το πλάνο σου» να ταιριάζει με ό,τι κάνεις. ')
+        + (gtype === 'maintain' ? T('It is more than maintenance needs: fine if you recover well, or keep the time for something else.', 'Είναι περισσότερο από όσο θέλει η διατήρηση: εντάξει αν αναρρώνεις καλά, αλλιώς κράτα τον χρόνο για κάτι άλλο.') : ''),
+      actions: [{ type: 'perweek', program: mp.id, n }] } });
+  }
+  return out;
+}
+
+// Σύνοψη για το Claude (γνώμη προπονητή). opts = {done, cal}: ό,τι έγινε στην πράξη (καρτέλα Ημερολόγιο)
+export function summaryText(result, programs, exById, opts = {}) {
   const lines = [];
   for (const p of programs.filter((x) => x.active)) {
     const items = p.items.filter((it) => exById.has(it.ex));
@@ -553,7 +655,19 @@ export function summaryText(result, programs, exById) {
   lines.push(T(`Overall score ${fmt(result.overall)}/10 · volume ${fmt(result.sub.volume)} · frequency ${fmt(result.sub.frequency)} · balance ${fmt(result.sub.balance)}`,
     `Συνολικός βαθμός ${fmt(result.overall)}/10 · όγκος ${fmt(result.sub.volume)} · συχνότητα ${fmt(result.sub.frequency)} · ισορροπία ${fmt(result.sub.balance)}`));
   for (const m of result.muscles) {
-    lines.push(T(`${m.name}: ${fmt(m.V)} sets/week, ${m.hits}×/week, score ${fmt(m.score)}`, `${m.name}: ${fmt(m.V)} σετ/εβδ., ${m.hits}×/εβδ., βαθμός ${fmt(m.score)}`));
+    lines.push(T(`${m.name}: ${fmt(m.V)} sets/week, ${fmt(m.hits)}×/week, score ${fmt(m.score)}`, `${m.name}: ${fmt(m.V)} σετ/εβδ., ${fmt(m.hits)}×/εβδ., βαθμός ${fmt(m.score)}`));
+  }
+  const cal = opts.cal, done = opts.done;
+  if (cal && cal.logged) {
+    lines.push('');
+    lines.push(T(`Calendar, sessions actually done in the last ${cal.span} days: ${cal.done}${cal.planned > 0 ? ` of ${Math.round(cal.planned)} in the plan (${Math.round(100 * cal.adherence)}%)` : ''}, ${fmt(cal.perWeekDone)} a week (plan ${cal.plannedPerWeek}); last session ${cal.gap === 0 ? 'today' : cal.gap === 1 ? 'yesterday' : `${cal.gap} days ago`}.`,
+      `Ημερολόγιο, προπονήσεις που έγιναν τις τελευταίες ${cal.span} μέρες: ${cal.done}${cal.planned > 0 ? ` από ${Math.round(cal.planned)} του πλάνου (${Math.round(100 * cal.adherence)}%)` : ''}, ${fmt(cal.perWeekDone)} την εβδομάδα (πλάνο ${cal.plannedPerWeek})· τελευταία προπόνηση ${cal.gap === 0 ? 'σήμερα' : cal.gap === 1 ? 'χθες' : `πριν από ${cal.gap} μέρες`}.`));
+    if (cal.perProgram.length) lines.push(T('Per program (done / planned): ', 'Ανά πρόγραμμα (έγιναν / πλάνο): ') + cal.perProgram.map((p) => `${p.name} ${p.done}/${Math.round(p.planned)}`).join(', '));
+    if (done) {
+      lines.push(T(`Score of what was actually done: ${fmt(done.overall)}/10 (the plan as written: ${fmt(result.overall)}/10).`, `Βαθμός όσων έγιναν στην πράξη: ${fmt(done.overall)}/10 (το πλάνο όπως είναι γραμμένο: ${fmt(result.overall)}/10).`));
+      const below = done.muscles.filter((m) => m.V < m.min && result.byId[m.id].V >= m.min);
+      if (below.length) lines.push(T('Below target only because of missed sessions (sets done a week / target): ', 'Κάτω από τον στόχο μόνο λόγω χαμένων προπονήσεων (σετ την εβδομάδα που έγιναν / στόχος): ') + below.map((m) => `${m.name} ${fmt(m.V)}/${m.min}`).join(', '));
+    } else lines.push(T(`The calendar covers fewer than ${cal.minDays} days, so only the plan is scored.`, `Το ημερολόγιο καλύπτει λιγότερες από ${cal.minDays} μέρες, οπότε βαθμολογείται μόνο το πλάνο.`));
   }
   if (typeof window !== 'undefined' && window.__mxProg) lines.push(...window.__mxProg.coachLines(result.overload));
   if (typeof window !== 'undefined' && window.__mxBody) {
