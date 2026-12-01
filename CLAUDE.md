@@ -18,6 +18,9 @@ Standing rules from the owner for the review and its suggestions (keep them when
    each day. With 2+ weeks logged, `analyze(..., { done })` applies the same rules to the sessions of the last 4 weeks
    ("What you did"); the plan as written stays available ("Your plan"). Don't add a separate adherence weight on top:
    missed sessions already lower the sets and times a week.
+   Breaks (time since the last session): up to 7 days normal; 8–28 days short (left out of "What you did", Progress
+   counters paused); over 28 days long (pre-break 4 weeks minus 0.5/1/1.5, halved for the first 2 weeks back; Progress
+   shows "On a break", then "Rebuilding" at 70% for 6 weeks). The deduction size is a practical rule; keep it small.
 
 Words: "sections" are Map, Review and Programs; "tabs" are what a section contains.
 

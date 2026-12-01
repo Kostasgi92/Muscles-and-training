@@ -281,6 +281,9 @@ export function analyze(programs, exById, opts = {}) {
   }) : null;
   let overall = sessions.length ? (overload ? 0.87 * musclePart + 0.13 * balance : 0.85 * musclePart + 0.15 * balance) : 0;
   if (bodyFit) overall = 0.9 * overall + 0.1 * bodyFit.score;
+  // μακρύ διάλειμμα (Ημερολόγιο): μικρή αφαίρεση από τον βαθμό «Τι έκανες», ανάλογα με τη διάρκεια (έως 1,5)
+  const deduct = done && done.deduct > 0 ? done.deduct : 0;
+  if (deduct && sessions.length) overall = Math.max(0, overall - deduct);
 
   return {
     overload,
@@ -289,6 +292,7 @@ export function analyze(programs, exById, opts = {}) {
     goal,
     sessions,
     mode: done ? 'done' : 'plan',
+    deduct,
     weeks: done ? done.weeks : null,
     weeklySessions,
     weeklySets: Math.round(sessions.reduce((a, s) => a + s.total, 0) * scale),
@@ -344,7 +348,7 @@ const MOVES = {
 };
 
 // αριθμός με ένα δεκαδικό, στη μορφή της γλώσσας (7,5 / 7.5)
-export const fmt = (x) => (Math.round(x * 10) / 10).toLocaleString(LANG === 'en' ? 'en-US' : 'el-GR', { maximumFractionDigits: 1 });
+export const fmt = (x, d = 1) => (Math.round(x * 10 ** d) / 10 ** d).toLocaleString(LANG === 'en' ? 'en-US' : 'el-GR', { maximumFractionDigits: d });
 
 // Λίστα προτάσεων με σειρά προτεραιότητας.
 // Κάθε πρόταση: {kind, muscle?, title, text, actions: [{type:'add', ex, sets} | {type:'template', id} | {type:'perweek', program, n}]}
@@ -582,26 +586,57 @@ function calendarTips(plan, done, cal, programs) {
       text: T('The review now rates your plan as written. Tick the days you train in the Calendar tab: after 2 weeks it also rates what you actually did, and the suggestions show which missed sessions matter most for your goal.', 'Η αξιολόγηση βαθμολογεί τώρα το πλάνο σου όπως είναι γραμμένο. Σημείωσε τις μέρες που προπονείσαι στην καρτέλα Ημερολόγιο: μετά από 2 εβδομάδες βαθμολογεί και ό,τι έκανες στην πράξη, και οι προτάσεις δείχνουν ποιες χαμένες προπονήσεις μετράνε περισσότερο για τον στόχο σου.'), actions: toCal } });
     return out;
   }
-  // μεγάλο κενό από την τελευταία προπόνηση
-  if (cal.gap != null && cal.gap >= 8) {
+  // διαλείμματα: έως 7 μέρες κανονικά, 8–28 σύντομο (δεν χαμηλώνει το «Τι έκανες»), πάνω από 28 μακρύ (μικρή αφαίρεση)
+  const weeksOf = (d) => Math.round(d / 7);
+  const rate = cal.rate || {};
+  const lb = cal.latestBreak;
+  const restart = gtype === 'cut'
+    ? T('While you diet a break costs more: in diet studies, people who did not exercise lost more lean mass. Keep even one short session a week, or eat at maintenance until you train again.', 'Όσο κάνεις δίαιτα, ένα διάλειμμα κοστίζει περισσότερο: στις μελέτες με δίαιτα, όσοι δεν γυμνάζονταν έχασαν περισσότερη άλιπη μάζα. Κράτα έστω μία σύντομη προπόνηση την εβδομάδα ή τρώγε στις θερμίδες συντήρησης μέχρι να προπονηθείς ξανά.')
+    : gtype === 'maintain'
+      ? T('One session a week can keep your muscle: a short weekly session in busy weeks stops it counting as a break at all.', 'Μία προπόνηση την εβδομάδα μπορεί να κρατήσει τους μύες σου: μια σύντομη εβδομαδιαία προπόνηση τις δύσκολες εβδομάδες κάνει να μη μετράει καν ως διάλειμμα.')
+      : T('When you restart, pick your plan back up with the first session or two one load step lighter (−2.5 kg, or −5 kg on leg lifts), then build up.', 'Όταν ξαναρχίσεις, συνέχισε το πλάνο σου με την πρώτη ή τις δύο πρώτες προπονήσεις ένα βήμα φορτίου πιο ελαφριές (−2,5 kg ή −5 kg στις ασκήσεις ποδιών) και μετά ανέβαινε.');
+  if (cal.gapKind === 'long') {
+    out.push({ at: 'top', tip: { kind: 'calendar', title: T(`On a long break: ${weeksOf(cal.gap)} weeks since your last session`, `Σε μακρύ διάλειμμα: ${weeksOf(cal.gap)} εβδομάδες από την τελευταία προπόνηση`),
+      text: T('If you trained, log it in the Calendar. After about 4 weeks without training, strength and muscle start to go, and more the longer the break: in athletes, strength fell 14.5% on average over about 7 weeks off. They come back faster than they were first built. ', 'Αν προπονήθηκες, κατέγραψέ το στο Ημερολόγιο. Μετά από περίπου 4 εβδομάδες χωρίς προπόνηση η δύναμη και οι μύες αρχίζουν να μειώνονται, και περισσότερο όσο μεγαλώνει το διάλειμμα: σε αθλητές η δύναμη έπεσε κατά μέσο όρο 14,5% σε περίπου 7 εβδομάδες. Ξανακερδίζονται πιο γρήγορα από ό,τι χτίστηκαν την πρώτη φορά. ')
+        + (rate.mode === 'long' ? T(`Until you are back, “What you did” is your last 4 weeks of training minus ${fmt(rate.deduct, 2)} for the break (it grows with the break, at most 1.5). `, `Μέχρι να επιστρέψεις, το «Τι έκανες» είναι οι τελευταίες 4 εβδομάδες προπόνησης μείον ${fmt(rate.deduct, 2)} για το διάλειμμα (μεγαλώνει με τη διάρκεια, έως 1,5). `) : '')
+        + restart,
+      actions: [{ type: 'tab', id: 'calendar' }] } });
+    return out;
+  }
+  if (cal.gapKind === 'short') {
     out.push({ at: 'top', tip: { kind: 'calendar', title: T(`No session logged for ${cal.gap} days`, `Καμία προπόνηση εδώ και ${cal.gap} μέρες`),
-      text: T('If you trained, log it in the Calendar so the review sees it. If you took a break: breaks of up to about 3 weeks cost little. In a small trial, 3-week breaks every 6 weeks gave the same muscle growth over 6 months as training without breaks. ', 'Αν προπονήθηκες, κατέγραψέ το στο Ημερολόγιο για να το βλέπει η αξιολόγηση. Αν έκανες διάλειμμα: διαλείμματα έως περίπου 3 εβδομάδες κοστίζουν λίγο. Σε μικρή μελέτη, διακοπές 3 εβδομάδων κάθε 6 εβδομάδες έδωσαν την ίδια μυϊκή ανάπτυξη σε 6 μήνες με την προπόνηση χωρίς διακοπές. ')
+      text: T('If you trained, log it in the Calendar so the review sees it. If you are taking a break: up to about 4 weeks off costs little. Strength holds for about 3 weeks, and in a small trial 3-week breaks every 6 weeks gave the same muscle growth as training without breaks. “What you did” leaves this break out; the missed sessions still show in Sessions done. ', 'Αν προπονήθηκες, κατέγραψέ το στο Ημερολόγιο για να το βλέπει η αξιολόγηση. Αν κάνεις διάλειμμα: έως περίπου 4 εβδομάδες κοστίζουν λίγο. Η δύναμη κρατιέται περίπου 3 εβδομάδες και, σε μικρή μελέτη, διακοπές 3 εβδομάδων κάθε 6 εβδομάδες έδωσαν την ίδια μυϊκή ανάπτυξη με την προπόνηση χωρίς διακοπές. Το «Τι έκανες» αφήνει έξω αυτό το διάλειμμα· οι προπονήσεις που χάθηκαν φαίνονται ακόμα στις «Προπονήσεις». ')
         + (gtype === 'cut' ? T('While you diet, training is what tells your body to keep its muscle: get back to at least 3 sessions a week.', 'Όσο κάνεις δίαιτα, η προπόνηση είναι αυτό που κρατά τους μύες σου: γύρνα σε τουλάχιστον 3 προπονήσεις την εβδομάδα.')
           : gtype === 'maintain' ? T('For maintenance, about one session per muscle a week is enough to hold your muscle: start with that.', 'Για διατήρηση, περίπου μία προπόνηση ανά μυ την εβδομάδα αρκεί για να κρατήσεις τους μύες σου: ξεκίνα με αυτό.')
             : T('Pick up your plan where you left it: growth continues once training does.', 'Συνέχισε το πλάνο σου από εκεί που το άφησες: η ανάπτυξη συνεχίζεται μόλις συνεχιστεί η προπόνηση.')),
-      actions: toCal } });
+      actions: [{ type: 'tab', id: 'calendar' }] } });
   }
-  if (!cal.ready || !done) return out;
-  const period = cal.span >= cal.window ? T('last 4 weeks', 'τελευταίες 4 εβδομάδες') : T(`last ${cal.span} days`, `τελευταίες ${cal.span} μέρες`);
+  // πρόσφατη επιστροφή από μακρύ διάλειμμα
+  if (lb && lb.long && !lb.ongoing && lb.daysBack < 42) {
+    out.push({ at: 'top', tip: { kind: 'calendar', title: T(`Back after a ${weeksOf(lb.days)}-week break`, `Επιστροφή μετά από διάλειμμα ${weeksOf(lb.days)} εβδομάδων`),
+      text: (rate.mode === 'back'
+        ? T(`For the first 2 weeks back, “What you did” is your last 4 weeks of training before the break minus ${fmt(rate.deduct, 2)} (half the break deduction); from week 3 it rates what you do now. `, `Τις 2 πρώτες εβδομάδες μετά την επιστροφή, το «Τι έκανες» είναι οι τελευταίες 4 εβδομάδες προπόνησης πριν από το διάλειμμα μείον ${fmt(rate.deduct, 2)} (η μισή αφαίρεση)· από την 3η εβδομάδα βαθμολογεί ό,τι κάνεις τώρα. `)
+        : T('“What you did” now rates only the training since you came back. ', 'Το «Τι έκανες» βαθμολογεί πλέον μόνο την προπόνηση από την επιστροφή σου. '))
+        + T('In the Progress tab, lifts below their level before the break show “Rebuilding” for your first 6 weeks back and count 70% until you reach it again. Start one load step lighter and build back up: strength returns faster than it was first built. ', 'Στην καρτέλα Πρόοδος, οι ασκήσεις κάτω από το επίπεδο πριν από το διάλειμμα δείχνουν «Ξαναχτίζεται» τις 6 πρώτες εβδομάδες και μετράνε 70% μέχρι να το ξαναφτάσεις. Ξεκίνα ένα βήμα φορτίου πιο ελαφριά και ανέβαινε: η δύναμη επιστρέφει πιο γρήγορα από ό,τι χτίστηκε την πρώτη φορά. ')
+        + (gtype === 'cut' ? T('While you diet, keep at least 3 sessions a week now that you are back.', 'Όσο κάνεις δίαιτα, κράτα τουλάχιστον 3 προπονήσεις την εβδομάδα τώρα που επέστρεψες.') : gtype === 'maintain' ? T('For maintenance, one session per muscle a week is enough to hold what you rebuild.', 'Για διατήρηση, μία προπόνηση ανά μυ την εβδομάδα αρκεί για να κρατήσεις ό,τι ξαναχτίζεις.') : ''),
+      actions: [{ type: 'progress' }] } });
+  }
+  // τις 2 πρώτες εβδομάδες μετά από μακρύ διάλειμμα ο βαθμός είναι από πριν από αυτό: δεν κρίνονται ακόμα οι προπονήσεις
+  if (!cal.ready || !done || rate.mode === 'back') return out;
+  // ό,τι ακολουθεί κρίνει το ίδιο παράθυρο με το «Τι έκανες» (χωρίς το σύντομο διάλειμμα που μένει έξω)
+  const rc = rate.perProgram ? rate : cal;
+  const period = rate.sinceBack ? T(`${rate.span} days since your break`, `${rate.span} μέρες από την επιστροφή σου`)
+    : (rate.span >= cal.window ? T(`last 4 weeks${rate.skip ? ' of training' : ''}`, `τελευταίες 4 εβδομάδες${rate.skip ? ' προπόνησης' : ''}`) : T(`last ${rate.span} days${rate.skip ? ' of training' : ''}`, `τελευταίες ${rate.span} μέρες${rate.skip ? ' προπόνησης' : ''}`))
+      + (rate.skip ? T(` (your ${rate.skip.days}-day break left out)`, ` (χωρίς το διάλειμμα ${rate.skip.days} ημερών)`) : '');
   // μύες που το πλάνο καλύπτει αλλά οι προπονήσεις που έγιναν όχι
   const short = done.muscles.filter((m) => m.w >= 2 && m.V < m.min && plan.byId[m.id].V >= m.min).sort((a, b) => b.w - a.w || a.V - b.V);
   const list = (arr, k = 5) => arr.slice(0, k).map((m) => `${m.name} ${fmt(m.V)}/${m.min}`).join(', ') + (arr.length > k ? T(' and more', ' και άλλοι') : '');
   // 1. λιγότερες προπονήσεις από το πλάνο
-  if (cal.adherence != null && cal.adherence < 0.85) {
-    const pct = Math.round(100 * cal.adherence);
-    out.push({ at: cal.adherence < 0.7 ? 'top' : 'mid', tip: { kind: 'calendar',
-      title: T(`Sessions done: ${cal.done} of ${Math.round(cal.planned)} in your plan (${pct}%)`, `Προπονήσεις: ${cal.done} από ${Math.round(cal.planned)} του πλάνου (${pct}%)`),
-      text: T(`In the ${period} you trained about ${fmt(cal.perWeekDone)} times a week; your plan has ${cal.plannedPerWeek}. `, `Τις ${period} προπονήθηκες περίπου ${fmt(cal.perWeekDone)} φορές την εβδομάδα· το πλάνο σου έχει ${cal.plannedPerWeek}. `)
+  if (rc.adherence != null && rc.adherence < 0.85 && cal.gapKind !== 'short') {
+    const pct = Math.round(100 * rc.adherence);
+    out.push({ at: rc.adherence < 0.7 ? 'top' : 'mid', tip: { kind: 'calendar',
+      title: T(`Sessions done: ${rc.done} of ${Math.round(rc.planned)} in your plan (${pct}%)`, `Προπονήσεις: ${rc.done} από ${Math.round(rc.planned)} του πλάνου (${pct}%)`),
+      text: T(`In the ${period} you trained about ${fmt(rc.perWeekDone)} times a week; your plan has ${cal.plannedPerWeek}. `, `Τις ${period} προπονήθηκες περίπου ${fmt(rc.perWeekDone)} φορές την εβδομάδα· το πλάνο σου έχει ${cal.plannedPerWeek}. `)
         + (short.length ? T(`Because of the missed sessions these muscles fall below their weekly target (sets done / target): ${list(short)}. `, `Λόγω των χαμένων προπονήσεων αυτοί οι μύες πέφτουν κάτω από τον εβδομαδιαίο στόχο (σετ που έγιναν / στόχος): ${list(short)}. `)
           : T('Even so, every muscle still reaches its weekly target for your goal. ', 'Παρόλα αυτά, κάθε μυς φτάνει ακόμα τον εβδομαδιαίο στόχο για τον στόχο σου. '))
         + (gtype === 'cut' ? T('While you diet, the sessions you actually do are what protect your muscle: keep at least 3 a week, and if fewer fit, move the key exercises into the sessions you do.', 'Όσο κάνεις δίαιτα, οι προπονήσεις που γίνονται είναι αυτές που προστατεύουν τους μύες σου: κράτα τουλάχιστον 3 την εβδομάδα και, αν χωράνε λιγότερες, μετέφερε τις βασικές ασκήσεις σε αυτές που κάνεις.')
@@ -610,7 +645,7 @@ function calendarTips(plan, done, cal, programs) {
       actions: toCal } });
   }
   // 2. πρόγραμμα που γίνεται λιγότερο από τις μισές φορές
-  const skipped = cal.perProgram.filter((p) => p.planned >= 1.5 && p.done / p.planned < 0.5).sort((a, b) => a.done / a.planned - b.done / b.planned).slice(0, 2);
+  const skipped = rc.perProgram.filter((p) => p.planned >= 1.5 && p.done / p.planned < 0.5).sort((a, b) => a.done / a.planned - b.done / b.planned).slice(0, 2);
   for (const sp of skipped) {
     const prog = programs.find((p) => p.id === sp.id);
     const dep = plan.muscles.filter((m) => m.w >= 2 && m.V > 0)
@@ -626,9 +661,9 @@ function calendarTips(plan, done, cal, programs) {
       actions: toCal } });
   }
   // 3. πρόγραμμα που γίνεται πιο συχνά από όσο λέει το πλάνο: να ενημερωθεί το πλάνο
-  const more = cal.perProgram.filter((p) => p.perWeek > 0 && p.done / cal.weeks >= p.perWeek + 0.75).slice(0, 1);
+  const more = rc.perProgram.filter((p) => p.perWeek > 0 && p.done / rc.weeks >= p.perWeek + 0.75).slice(0, 1);
   for (const mp of more) {
-    const n = Math.min(6, Math.round(mp.done / cal.weeks));
+    const n = Math.min(6, Math.round(mp.done / rc.weeks));
     out.push({ at: 'end', tip: { kind: 'calendar', title: T(`“${mp.name}”: about ${n}× a week, your plan says ${mp.perWeek}×`, `«${mp.name}»: περίπου ${n}× την εβδομάδα, το πλάνο λέει ${mp.perWeek}×`),
       text: T('Update the plan so that “Your plan” matches what you do. ', 'Ενημέρωσε το πλάνο ώστε το «Το πλάνο σου» να ταιριάζει με ό,τι κάνεις. ')
         + (gtype === 'maintain' ? T('It is more than maintenance needs: fine if you recover well, or keep the time for something else.', 'Είναι περισσότερο από όσο θέλει η διατήρηση: εντάξει αν αναρρώνεις καλά, αλλιώς κράτα τον χρόνο για κάτι άλλο.') : ''),
@@ -663,6 +698,10 @@ export function summaryText(result, programs, exById, opts = {}) {
     lines.push(T(`Calendar, sessions actually done in the last ${cal.span} days: ${cal.done}${cal.planned > 0 ? ` of ${Math.round(cal.planned)} in the plan (${Math.round(100 * cal.adherence)}%)` : ''}, ${fmt(cal.perWeekDone)} a week (plan ${cal.plannedPerWeek}); last session ${cal.gap === 0 ? 'today' : cal.gap === 1 ? 'yesterday' : `${cal.gap} days ago`}.`,
       `Ημερολόγιο, προπονήσεις που έγιναν τις τελευταίες ${cal.span} μέρες: ${cal.done}${cal.planned > 0 ? ` από ${Math.round(cal.planned)} του πλάνου (${Math.round(100 * cal.adherence)}%)` : ''}, ${fmt(cal.perWeekDone)} την εβδομάδα (πλάνο ${cal.plannedPerWeek})· τελευταία προπόνηση ${cal.gap === 0 ? 'σήμερα' : cal.gap === 1 ? 'χθες' : `πριν από ${cal.gap} μέρες`}.`));
     if (cal.perProgram.length) lines.push(T('Per program (done / planned): ', 'Ανά πρόγραμμα (έγιναν / πλάνο): ') + cal.perProgram.map((p) => `${p.name} ${p.done}/${Math.round(p.planned)}`).join(', '));
+    const rt = cal.rate || {};
+    if (rt.mode === 'long') lines.push(T(`On a long break: ${cal.gap} days since the last session. The score of what was done uses the last 4 weeks of training before it, minus ${fmt(rt.deduct, 2)}.`, `Σε μακρύ διάλειμμα: ${cal.gap} μέρες από την τελευταία προπόνηση. Ο βαθμός όσων έγιναν χρησιμοποιεί τις 4 εβδομάδες προπόνησης πριν από αυτό, μείον ${fmt(rt.deduct, 2)}.`));
+    if (rt.mode === 'back') lines.push(T(`Back from a ${rt.brk.days}-day break ${rt.brk.daysBack} days ago: the score uses the 4 weeks before the break, minus ${fmt(rt.deduct, 2)}.`, `Επιστροφή από διάλειμμα ${rt.brk.days} ημερών πριν από ${rt.brk.daysBack} μέρες: ο βαθμός χρησιμοποιεί τις 4 εβδομάδες πριν από το διάλειμμα, μείον ${fmt(rt.deduct, 2)}.`));
+    if (rt.mode === 'skip') lines.push(T(`A ${rt.skip.days}-day break is left out of the score of what was done (short breaks cost little).`, `Ένα διάλειμμα ${rt.skip.days} ημερών μένει έξω από τον βαθμό όσων έγιναν (τα σύντομα διαλείμματα κοστίζουν λίγο).`));
     if (done) {
       lines.push(T(`Score of what was actually done: ${fmt(done.overall)}/10 (the plan as written: ${fmt(result.overall)}/10).`, `Βαθμός όσων έγιναν στην πράξη: ${fmt(done.overall)}/10 (το πλάνο όπως είναι γραμμένο: ${fmt(result.overall)}/10).`));
       const below = done.muscles.filter((m) => m.V < m.min && result.byId[m.id].V >= m.min);

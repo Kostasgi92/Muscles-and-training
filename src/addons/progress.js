@@ -18,6 +18,24 @@
   // ή διατήρηση (hold) επιτυχία είναι να κρατιούνται: ένα επίπεδο που δεν αλλάζει μετράει πλήρως, μια πτώση όχι.
   const goalT = () => { try { return window.__mxBody && window.__mxBody.goalType ? window.__mxBody.goalType() : null; } catch (e) { return null; } };
   const holdMode = () => { const g = goalT(); return !!(g && g.hold); };
+  // Διαλείμματα από την καρτέλα Ημερολόγιο (addons/calendar.js): ≥ 8 μέρες χωρίς προπόνηση. Οι μετρητές 14/28 ημερών
+  // σταματούν όσο κρατά ένα διάλειμμα (διάλειμμα δεν είναι στασιμότητα). Σε μακρύ διάλειμμα (> 28 μέρες) οι ασκήσεις
+  // δείχνουν «Σε διάλειμμα» και ο δείκτης μένει όπως ήταν πριν, μείον μια μικρή αφαίρεση· τις 6 πρώτες εβδομάδες μετά,
+  // ένα επίπεδο κάτω από το προ-διαλείμματος είναι «Ξαναχτίζεται» και μετράει 70%.
+  const brk = () => { try { return window.__mxCal && window.__mxCal.breaks ? window.__mxCal.breaks() : null; } catch (e) { return null; } };
+  const dayDiff = (a, b) => Math.round((parse(b) - parse(a)) / 86400000);
+  const plus = (s0, n) => { const d = parse(s0); d.setDate(d.getDate() + n); return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()); };
+  // μέρες σε αυτό το επίπεδο χωρίς τις μέρες των διαλειμμάτων
+  function activeDays(since, bi) {
+    let d = daysSince(since);
+    if (!bi) return d;
+    const from = plus(since, 1), to = today();
+    for (const b of bi.list) {
+      const a = b.from > from ? b.from : from, z = b.to < to ? b.to : to;
+      if (a <= z) d -= dayDiff(a, z) + 1;
+    }
+    return Math.max(0, d);
+  }
   const LOWER = ['quads', 'hamstrings', 'glute_max', 'glute_med', 'calves', 'erectors', 'adductors', 'iliopsoas'];
 
   /* ------------------------------------------------------------ store */
@@ -258,20 +276,40 @@
     const h = hist(occ.key, occ.pid);
     if (!h.length) return null;
     const cur = h[h.length - 1];
-    const days = daysSince(cur.since);
+    const bi = brk();
+    const days = activeDays(cur.since, bi);
     const prev = h.length > 1 ? h[h.length - 2] : null;
     const mode = modeOf(occ.ex);
     const raised = !!prev && compare(cur.sets, prev.sets, mode) > 0;
     // απώλεια λίπους/διατήρηση: «κρατιέται» ή «έπεσε» (μια πτώση παλιότερη από 8 εβδομάδες είναι πια το νέο σου επίπεδο)
     const hold = holdMode();
     const fell = hold && !!prev && days <= DROP_DAYS && dropped(cur.sets, prev.sets, mode);
-    const kind = hold ? (fell ? 'dropped' : 'holding') : days >= STALL_DAYS ? 'stalled' : days >= READY_DAYS ? 'ready' : 'fresh';
+    const base = hold ? (fell ? 'dropped' : 'holding') : days >= STALL_DAYS ? 'stalled' : days >= READY_DAYS ? 'ready' : 'fresh';
+    let kind = base, pre = null;
+    if (bi && bi.longNow) kind = 'paused';
+    else if (bi && bi.rebuild) {
+      // το επίπεδο που ίσχυε όταν ξεκίνησε το διάλειμμα
+      pre = h.filter((e) => e.since <= bi.rebuild.before).pop() || null;
+      if (pre && (cur.since < bi.rebuild.back || compare(cur.sets, pre.sets, mode) < 0)) kind = 'rebuild';
+      else pre = null;
+    }
     const t = nextTarget(cur, occ.sets, exOf(occ.ex), mode);
-    return { cur, prev, days, kind, hold, raised, history: h, readyOn: READY_DAYS - days, target: t.sets, harder: t.harder, mode };
+    return { cur, prev, days, kind, base, pre, brk: bi, hold, raised, history: h, readyOn: READY_DAYS - days, target: t.sets, harder: t.harder, mode, lighter: lighter(cur.sets, occ.sets, exOf(occ.ex), mode) };
+  }
+  // ένα βήμα πιο ελαφριά για την επιστροφή μετά από διάλειμμα (πρακτικός κανόνας): −2,5 kg (−5 kg στα πόδια),
+  // −2 επαναλήψεις στις ασκήσεις χωρίς βάρος, −10 δευτερόλεπτα στις ισομετρικές
+  function lighter(sets, n, ex, mode) {
+    const s = fit(sets, n);
+    if (mode === 'time' || isTime(s)) return s.map((x) => ({ sec: Math.max(5, (x.sec || 0) - 10) }));
+    if (s.every((x) => x.kg === 0)) return s.map((x) => ({ kg: 0, reps: Math.max(1, x.reps - 2) }));
+    const inc = isLower(ex) ? 5 : 2.5;
+    return s.map((x) => ({ kg: Math.max(0, x.kg - inc), reps: x.reps }));
   }
   // 0…1: πόσο καλά πάει για τον στόχο (null = χωρίς καταγραφή). Ανάπτυξη: ανεβαίνει ή είναι πρόσφατο. Διατήρηση φορτίων: κρατιέται.
   function healthOf(st) {
     if (!st) return null;
+    if (st.kind === 'rebuild') return 0.7;
+    if (st.kind === 'paused') return healthOf({ ...st, kind: st.base });     // όπως ήταν πριν από το διάλειμμα
     if (st.hold) return st.kind === 'dropped' ? 0.5 : 1;
     return st.raised || st.kind === 'fresh' ? 1 : st.kind === 'ready' ? 0.7 : st.days >= 42 ? 0.1 : 0.4;
   }
@@ -304,12 +342,18 @@
       tot += w;
       const hv = healthOf(st);
       if (hv != null) { logged += w; hsum += w * hv; }
-      items.push({ ex: it.ex, pid: p.id, day: p.name, name: exName(ex), kind: st ? st.kind : 'none', days: st ? st.days : 0, target: st ? setsText(st.target) : '', cur: st ? setsText(st.cur.sets) : '', prev: st && st.prev ? setsText(st.prev.sets) : '', sets: it.sets, w });
+      items.push({ ex: it.ex, pid: p.id, day: p.name, name: exName(ex), kind: st ? st.kind : 'none', lighter: st ? setsText(st.lighter) : '', pre: st && st.pre ? setsText(st.pre.sets) : '', days: st ? st.days : 0, target: st ? setsText(st.target) : '', cur: st ? setsText(st.cur.sets) : '', prev: st && st.prev ? setsText(st.prev.sets) : '', sets: it.sets, w });
     }));
-    const score = tot ? 10 * (0.5 * (logged / tot) + 0.5 * (logged ? hsum / logged : 0)) : 0;
+    let score = tot ? 10 * (0.5 * (logged / tot) + 0.5 * (logged ? hsum / logged : 0)) : 0;
+    // μακρύ διάλειμμα: ο δείκτης μένει όπως πριν, μείον την ίδια μικρή αφαίρεση με τον βαθμό «Τι έκανες»
+    const bi = brk();
+    const deduct = bi && bi.longNow ? bi.deduct : 0;
+    if (deduct && logged) score = Math.max(0, score - deduct);
     const g = goalT();
     return {
-      score, items, n: items.length,
+      score, items, n: items.length, deduct,
+      paused: items.filter((x) => x.kind === 'paused'),
+      rebuild: items.filter((x) => x.kind === 'rebuild'),
       hold: !!(g && g.hold), goal: g ? g.type : 'bulk',
       logged: items.filter((x) => x.kind !== 'none').length,
       ready: items.filter((x) => x.kind === 'ready'),
@@ -323,6 +367,10 @@
   function tips(ov) {
     const out = [];
     if (!ov || !ov.n) return out;
+    // επιστροφή από μακρύ διάλειμμα (το ίδιο το διάλειμμα το εξηγεί η πρόταση του Ημερολογίου)
+    if (ov.rebuild.length) out.push({ kind: 'overload', title: T(`Rebuilding after your break: ${ov.rebuild.length} ${ov.rebuild.length === 1 ? 'lift' : 'lifts'}`, `Ξαναχτίζεις μετά το διάλειμμα: ${ov.rebuild.length} ${ov.rebuild.length === 1 ? 'άσκηση' : 'ασκήσεις'}`),
+      text: T(`For your first 6 weeks back, a level below the one before your break is not marked as stalled or dropped; it counts 70% until you reach it again. Restart one load step lighter (for example ${names(ov.rebuild, 1)}: ${ov.rebuild[0].lighter}, before the break ${ov.rebuild[0].pre}) and build back up: strength returns faster than it was first built. Log each new level in the Progress tab.`, `Τις 6 πρώτες εβδομάδες μετά την επιστροφή, ένα επίπεδο κάτω από αυτό πριν από το διάλειμμα δεν θεωρείται στασιμότητα ή πτώση· μετράει 70% μέχρι να το ξαναφτάσεις. Ξεκίνα ένα βήμα φορτίου πιο ελαφριά (π.χ. ${names(ov.rebuild, 1)}: ${ov.rebuild[0].lighter}, πριν από το διάλειμμα ${ov.rebuild[0].pre}) και ανέβαινε: η δύναμη επιστρέφει πιο γρήγορα από ό,τι χτίστηκε την πρώτη φορά. Κατάγραψε κάθε νέο επίπεδο στην καρτέλα Πρόοδος.`),
+      actions: [{ type: 'progress', ex: ov.rebuild[0].ex, pid: ov.rebuild[0].pid }] });
     // απώλεια λίπους/διατήρηση: δεν ζητάμε αύξηση· μιλάμε μόνο όταν ένα φορτίο πέφτει
     if (ov.dropped.length) out.push({ kind: 'overload', title: T(`${ov.dropped.length} ${ov.dropped.length === 1 ? 'lift has' : 'lifts have'} dropped`, `${ov.dropped.length} ${ov.dropped.length === 1 ? 'άσκηση έπεσε' : 'ασκήσεις έπεσαν'}`),
       text: T(`Your latest level is lower than the one before on ${names(ov.dropped, 3)}. `, `Το τελευταίο επίπεδο είναι χαμηλότερο από το προηγούμενο σε: ${names(ov.dropped, 3)}. `)
@@ -349,7 +397,7 @@
     if (ov.unlogged.length) l.push(T('Not logged: ', 'Χωρίς καταγραφή: ') + ov.unlogged.map(label).join(', '));
     return l;
   }
-  const sig = () => entries.map((e) => e.id + e.since + (e.pid || '') + JSON.stringify(e.sets)).join('|') + '@' + today();
+  const sig = () => entries.map((e) => e.id + e.since + (e.pid || '') + JSON.stringify(e.sets)).join('|') + '@' + today() + (window.__mxCal ? '#' + window.__mxCal.sig().length : '');
 
   /* ------------------------------------------------------------ DOM */
   function h(tag, props, ...kids) {
@@ -363,7 +411,7 @@
     kids.flat().forEach((c) => { if (c != null && c !== false) e.appendChild(typeof c === 'string' ? document.createTextNode(c) : c); });
     return e;
   }
-  const stLabel = { fresh: T('On track', 'Στην ώρα'), ready: T('Ready to progress', 'Έτοιμος για αύξηση'), stalled: T('Stalled', 'Στασιμότητα'), holding: T('Holding', 'Κρατιέται'), dropped: T('Dropped', 'Έπεσε') };
+  const stLabel = { fresh: T('On track', 'Στην ώρα'), ready: T('Ready to progress', 'Έτοιμος για αύξηση'), stalled: T('Stalled', 'Στασιμότητα'), holding: T('Holding', 'Κρατιέται'), dropped: T('Dropped', 'Έπεσε'), paused: T('On a break', 'Σε διάλειμμα'), rebuild: T('Rebuilding', 'Ξαναχτίζεται') };
   const perWeekText = (p) => (p.active === false ? T('not in the week', 'εκτός εβδομάδας') : T(`${p.perWeek}× a week`, `${p.perWeek}× την εβδομάδα`));
 
   /* ------------------------------------------------------------ Progress tab: ίδιες μέρες, ασκήσεις και σετ με την καρτέλα Προγράμματα */
@@ -429,12 +477,23 @@
       const box = h('div', { class: 'pg-box' });
       if (st) {
         box.appendChild(h('p', { class: 'pg-cur', text: setsText(st.cur.sets) }));
-        box.appendChild(h('p', { class: 'pg-sub', text: T(`since ${fmtDate(st.cur.since)} · ${st.days} ${st.days === 1 ? 'day' : 'days'} at this level`, `από ${fmtDate(st.cur.since)} · ${st.days} ${st.days === 1 ? 'μέρα' : 'μέρες'} σε αυτό το επίπεδο`) }));
+        const offDays = daysSince(st.cur.since) - st.days;
+        box.appendChild(h('p', { class: 'pg-sub', text: T(`since ${fmtDate(st.cur.since)} · ${st.days} ${st.days === 1 ? 'day' : 'days'} at this level`, `από ${fmtDate(st.cur.since)} · ${st.days} ${st.days === 1 ? 'μέρα' : 'μέρες'} σε αυτό το επίπεδο`)
+          + (offDays > 0 ? T(` (${offDays} break ${offDays === 1 ? 'day' : 'days'} not counted)`, ` (χωρίς ${offDays} ${offDays === 1 ? 'μέρα' : 'μέρες'} διαλείμματος)`) : '') }));
         if (st.cur.sets.length !== occ.sets) box.appendChild(h('p', { class: 'pg-sub', text: T(`Logged with ${st.cur.sets.length} ${setsWord(st.cur.sets.length)}; the Programs tab now has ${occ.sets}.`, `Καταγράφηκε με ${st.cur.sets.length} σετ· η καρτέλα Προγράμματα έχει τώρα ${occ.sets}.`) }));
         const tgt = setsText(st.target);
         const cut = st.hold && (goalT() || {}).type === 'cut';
         let next;
-        if (st.kind === 'dropped') {
+        if (st.kind === 'paused') {
+          const wk = Math.round(st.brk.longNow.days / 7);
+          next = T(`On a break: ${wk} weeks since your last session in the Calendar. When you restart, begin one load step lighter (${setsText(st.lighter)}) and build back up; strength returns faster than it was first built.`, `Σε διάλειμμα: ${wk} εβδομάδες από την τελευταία προπόνηση στο Ημερολόγιο. Όταν ξαναρχίσεις, ξεκίνα ένα βήμα φορτίου πιο ελαφριά (${setsText(st.lighter)}) και ανέβαινε· η δύναμη επιστρέφει πιο γρήγορα από ό,τι χτίστηκε την πρώτη φορά.`);
+        } else if (st.kind === 'rebuild') {
+          const left = Math.max(1, st.brk.rebuildDays - st.brk.rebuild.daysBack);
+          next = (st.cur.since < st.brk.rebuild.back
+            ? T(`Back from your break: restart one load step lighter (${setsText(st.lighter)}) and log the level you restart with. `, `Επέστρεψες από το διάλειμμα: ξεκίνα ένα βήμα φορτίου πιο ελαφριά (${setsText(st.lighter)}) και κατάγραψε το επίπεδο με το οποίο ξαναρχίζεις. `)
+            : T(`Rebuilding after your break: before it you did ${setsText(st.pre.sets)}. `, `Ξαναχτίζεις μετά το διάλειμμα: πριν από αυτό έκανες ${setsText(st.pre.sets)}. `))
+            + T(`Work back up to it; for ${left} more ${left === 1 ? 'day' : 'days'} this lift is not marked as stalled or dropped and counts 70%.`, `Ανέβαινε ξανά ως εκεί· για ακόμα ${left} ${left === 1 ? 'μέρα' : 'μέρες'} η άσκηση δεν θεωρείται στασιμότητα ή πτώση και μετράει 70%.`);
+        } else if (st.kind === 'dropped') {
           const was = setsText(st.prev.sets);
           next = cut
             ? T(`Lower than your previous level (${was}). A small drop can happen late in a diet; if it goes on, eat a little more (a smaller deficit) and work back up to it.`, `Χαμηλότερα από το προηγούμενο επίπεδο (${was}). Μια μικρή πτώση μπορεί να συμβεί προς το τέλος μιας δίαιτας· αν συνεχιστεί, φάε λίγο περισσότερο (μικρότερο έλλειμμα) και ξανανέβα σε αυτό.`)
@@ -552,7 +611,9 @@
 .pg-fixed{background:var(--surface);font-variant-numeric:tabular-nums}
 .pg-st.ready{background:var(--second-soft);border-color:var(--second)}
 .pg-st.stalled{background:var(--accent-soft);border-color:var(--accent);color:var(--accent)}
-.pg-st.fresh,.pg-st.holding{background:var(--surface-2)}
+.pg-st.fresh,.pg-st.holding,.pg-st.paused{background:var(--surface-2)}
+.pg-st.paused{border-style:dashed}
+.pg-st.rebuild{background:var(--second-soft);border-color:var(--second)}
 .pg-st.dropped{background:var(--accent-soft);border-color:var(--accent);color:var(--accent)}
 .pg-box{border:1px solid var(--line);border-radius:12px;background:var(--surface-2);padding:12px}
 .pg-cur{font-size:1.05rem;font-weight:700;margin:0;font-variant-numeric:tabular-nums}
@@ -643,6 +704,7 @@
   // any change of the log re-scores the review
   listeners.push(() => { try { window.__mxProgram && window.__mxProgram.onPrograms && window.__mxProgram.onPrograms(); } catch (e) { /* ignore */ } });
   function start() {
+    if (window.__mxCal && window.__mxCal.onChange) window.__mxCal.onChange(emit);
     const panel = document.getElementById('panel');
     if (panel && window.MutationObserver) new MutationObserver(queue).observe(panel, { childList: true, subtree: true });
     scan();

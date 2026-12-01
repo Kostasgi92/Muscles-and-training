@@ -16,7 +16,17 @@ export const EVIDENCE = [
       cite: 'Refalo et al., Sports Med 2023', url: 'https://pmc.ncbi.nlm.nih.gov/articles/PMC9935748' },
     { say: T('Training regularly matters more than any single variable of the program.', 'Η τακτική προπόνηση μετράει περισσότερο από οποιαδήποτε επιμέρους μεταβλητή του προγράμματος.'),
       cite: T('American College of Sports Medicine, position stand on resistance training, 2026', 'American College of Sports Medicine, θέση για την προπόνηση με αντίσταση, 2026'), url: 'https://acsm.org/resistance-training-guidelines-update-2026/' },
-    { say: T('Breaks of 3 weeks after every 6 weeks of training gave the same muscle growth over 6 months as training without breaks. It was a small trial in young men, so the app only mentions it and does not score breaks.', 'Διακοπές 3 εβδομάδων μετά από κάθε 6 εβδομάδες προπόνησης έδωσαν την ίδια μυϊκή ανάπτυξη σε 6 μήνες με την προπόνηση χωρίς διακοπές. Ήταν μικρή μελέτη σε νέους άνδρες, οπότε η εφαρμογή απλώς το αναφέρει και δεν βαθμολογεί τα διαλείμματα.'),
+  ] },
+  { group: T('Breaks', 'Διαλείμματα'), items: [
+    { say: T('Sports science splits breaks at 4 weeks: under 4 weeks is short-term detraining, over 4 weeks long-term. The app uses the same line.', 'Η αθλητική επιστήμη χωρίζει τα διαλείμματα στις 4 εβδομάδες: κάτω από 4 εβδομάδες βραχυπρόθεσμη αποπροπόνηση, πάνω από 4 μακροπρόθεσμη. Η εφαρμογή χρησιμοποιεί το ίδιο όριο.'),
+      cite: 'Mujika & Padilla, Sports Med 2000', url: 'https://pubmed.ncbi.nlm.nih.gov/10999420/' },
+    { say: T('Strength holds for up to about 3 weeks without training, then falls faster: 14.5% on average over about 7 weeks off, in athletes.', 'Η δύναμη κρατιέται έως περίπου 3 εβδομάδες χωρίς προπόνηση και μετά πέφτει πιο γρήγορα: 14,5% κατά μέσο όρο σε περίπου 7 εβδομάδες, σε αθλητές.'),
+      cite: 'McMaster et al., Sports Med 2013', url: 'https://pubmed.ncbi.nlm.nih.gov/23529287/' },
+    { say: T('Across 103 studies, the losses grow with the length of the break and are larger after 65. The size of the app’s break deduction is a cautious practical rule, because research gives no score scale.', 'Σε 103 μελέτες, οι απώλειες μεγαλώνουν με τη διάρκεια του διαλείμματος και είναι μεγαλύτερες μετά τα 65. Το μέγεθος της αφαίρεσης της εφαρμογής είναι συντηρητικός πρακτικός κανόνας, γιατί η έρευνα δεν δίνει κλίμακα βαθμού.'),
+      cite: 'Bosquet et al., Scand J Med Sci Sports 2013', url: 'https://doi.org/10.1111/sms.12047' },
+    { say: T('After more than 30 weeks off, 6 weeks of training rebuilt muscle fibre size: muscle comes back faster than it was first built.', 'Μετά από πάνω από 30 εβδομάδες χωρίς προπόνηση, 6 εβδομάδες προπόνησης ξανάχτισαν το μέγεθος των μυϊκών ινών: οι μύες επιστρέφουν πιο γρήγορα από ό,τι χτίστηκαν την πρώτη φορά.'),
+      cite: 'Staron et al., J Appl Physiol 1991', url: 'https://pubmed.ncbi.nlm.nih.gov/1827108/' },
+    { say: T('Breaks of 3 weeks after every 6 weeks of training gave the same muscle growth over 6 months as training without breaks. It was a small trial in young men, so the app treats breaks of up to 4 weeks as costing little.', 'Διακοπές 3 εβδομάδων μετά από κάθε 6 εβδομάδες προπόνησης έδωσαν την ίδια μυϊκή ανάπτυξη σε 6 μήνες με την προπόνηση χωρίς διακοπές. Ήταν μικρή μελέτη σε νέους άνδρες, οπότε η εφαρμογή θεωρεί ότι διαλείμματα έως 4 εβδομάδων κοστίζουν λίγο.'),
       cite: 'Ogasawara et al., Eur J Appl Physiol 2013', url: 'https://doi.org/10.1007/s00421-012-2511-9' },
   ] },
   { group: T('Muscle gain', 'Μυϊκή ανάπτυξη'), goals: ['bulk'], items: [

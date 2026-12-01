@@ -11,6 +11,13 @@
   // Η αξιολόγηση «Τι έκανες» χρησιμοποιεί τις τελευταίες 4 εβδομάδες, και μόνο όταν το ημερολόγιο καλύπτει ≥ 2 εβδομάδες
   // (πρακτικός κανόνας: λιγότερες μέρες δίνουν ασταθή εβδομαδιαίο μέσο όρο).
   const WINDOW = 28, MIN_DAYS = 14;
+  // Διαλείμματα (χρόνος από την τελευταία προπόνηση): έως 7 μέρες κανονικά, 8–28 μέρες σύντομο διάλειμμα, πάνω από 28
+  // μακρύ. Τα 4 εβδομάδες είναι το όριο βραχυπρόθεσμης/μακροπρόθεσμης αποπροπόνησης (Mujika & Padilla 2000)· η δύναμη
+  // κρατιέται ~3 εβδομάδες και μετά πέφτει (McMaster 2013), η απώλεια μεγαλώνει με τη διάρκεια (Bosquet 2013) και
+  // ξανακερδίζεται γρηγορότερα (Ogasawara 2013, Staron 1991). Το μέγεθος της αφαίρεσης δεν το ορίζει η έρευνα: είναι
+  // πρακτικός κανόνας, μικρός και με ανώτατο όριο.
+  const SHORT_BREAK = 8, LONG_BREAK = 28, BACK_DAYS = 14, REBUILD_DAYS = 42;
+  const deductFor = (days) => (days <= 60 ? 0.5 : days <= 90 ? 1 : 1.5);
 
   /* ------------------------------------------------------------ dates */
   const pad = (n) => String(n).padStart(2, '0');
@@ -75,6 +82,35 @@
 
   /* ------------------------------------------------------------ stats for the review */
   const hasEx = (p) => (p.items || []).some((it) => it.ex && it.sets > 0);
+  // κενά ≥ 8 μερών ανάμεσα σε προπονήσεις, και από την τελευταία προπόνηση ως σήμερα (σε εξέλιξη)
+  // {from, to: μέρες χωρίς προπόνηση, days: μέρες από την προπόνηση πριν, long, ongoing, before, back, daysBack}
+  function gaps(doneDates, t) {
+    const out = [];
+    for (let i = 1; i < doneDates.length; i++) {
+      const g = between(doneDates[i - 1], doneDates[i]);
+      if (g >= SHORT_BREAK) out.push({ from: addDays(doneDates[i - 1], 1), to: addDays(doneDates[i], -1), days: g, long: g > LONG_BREAK, ongoing: false, before: doneDates[i - 1], back: doneDates[i], daysBack: between(doneDates[i], t) });
+    }
+    const last = doneDates[doneDates.length - 1];
+    if (last) {
+      const g = between(last, t);
+      if (g >= SHORT_BREAK) out.push({ from: addDays(last, 1), to: t, days: g, long: g > LONG_BREAK, ongoing: true, before: last, back: null, daysBack: null });
+    }
+    return out;
+  }
+  // για την καρτέλα Πρόοδος: όλα τα διαλείμματα, το μακρύ που κρατάει τώρα και το μακρύ από το οποίο επέστρεψες πρόσφατα
+  function breaks() {
+    const t = today();
+    const doneDates = Object.keys(data.days).filter((d) => d <= t && data.days[d].some((e) => e.done)).sort();
+    if (!doneDates.length) return null;
+    const list = gaps(doneDates, t);
+    const latest = list[list.length - 1] || null;
+    const lastLong = list.slice().reverse().find((b) => b.long && !b.ongoing) || null;
+    const longNow = latest && latest.ongoing && latest.long ? latest : null;
+    return {
+      list, today: t, longNow, deduct: longNow ? deductFor(longNow.days) : 0,
+      rebuild: !longNow && lastLong && lastLong.daysBack < REBUILD_DAYS ? lastLong : null, rebuildDays: REBUILD_DAYS,
+    };
+  }
   // Οι τελευταίες 4 εβδομάδες (ή από την πρώτη καταγραφή, αν είναι πιο πρόσφατη). Η σημερινή μέρα μετράει μόνο αν
   // έχει ήδη καταγραφεί προπόνηση, για να μη «χάνεται» μια προπόνηση που δεν έγινε ακόμα.
   function stats(programs) {
@@ -106,8 +142,52 @@
     const lastDone = doneDates.length ? doneDates[doneDates.length - 1] : null;
     // σχέδια σε μέρες που πέρασαν (μέσα στο παράθυρο) χωρίς «έγινε»
     const notDone = Object.keys(data.days).filter((d) => d >= start && d < t).reduce((a, d) => a + data.days[d].filter((e) => !e.done && byId.has(e.pid)).length, 0);
+
+    // --- το παράθυρο του βαθμού «Τι έκανες» (rate). Τα «Προπονήσεις που έγιναν» μένουν στις τελευταίες 4 εβδομάδες.
+    //  normal: οι τελευταίες 4 εβδομάδες · skip: χωρίς το πιο πρόσφατο σύντομο διάλειμμα (το παράθυρο πάει πιο πίσω)
+    //  long: σε μακρύ διάλειμμα, οι 4 εβδομάδες προπόνησης πριν από αυτό, μείον αφαίρεση ανάλογα με τη διάρκεια
+    //  back: τις 2 πρώτες εβδομάδες μετά από μακρύ διάλειμμα, το ίδιο με μισή αφαίρεση· μετά μόνο η προπόνηση μετά από αυτό
+    const brs = gaps(doneDates, t);
+    const latest = brs.length ? brs[brs.length - 1] : null;
+    const lastLong = brs.slice().reverse().find((b) => b.long && !b.ongoing) || null;
+    const pick = (from, to, skip) => doneDates.filter((d) => d >= from && d <= to && !(skip && d >= skip.from && d <= skip.to)).map((d) => ({ date: d, pids: doneOn(d).map((e) => e.pid) }));
+    const before4 = (b) => { const e = b.before; let s0 = addDays(e, -(WINDOW - 1)); if (first > s0) s0 = first; return { start: s0, end: e, span: between(s0, e) + 1 }; };
+    let rate;
+    if (!first) rate = { mode: 'none', start: null, end: null, span: 0, deduct: 0, brk: null, sessions: [] };
+    else if (latest && latest.ongoing && latest.long) {
+      const w = before4(latest);
+      rate = { mode: 'long', ...w, deduct: deductFor(latest.days), brk: latest, sessions: pick(w.start, w.end) };
+    } else if (lastLong && lastLong === latest && lastLong.daysBack < BACK_DAYS) {
+      const w = before4(lastLong);
+      rate = { mode: 'back', ...w, deduct: deductFor(lastLong.days) / 2, brk: lastLong, sessions: pick(w.start, w.end) };
+    } else {
+      const floor = lastLong && lastLong.back > first ? lastLong.back : first;
+      const sb = latest && !latest.long ? { from: latest.from, to: latest.ongoing ? end : latest.to, days: latest.days, ongoing: latest.ongoing } : null;
+      let d = end, counted = 0, rStart = end;
+      while (counted < WINDOW && d >= floor) {
+        if (!(sb && d >= sb.from && d <= sb.to)) { counted++; rStart = d; }
+        d = addDays(d, -1);
+      }
+      const used = sb && counted && sb.to >= rStart && sb.from <= end ? sb : null;
+      rate = { mode: used ? 'skip' : 'normal', start: rStart, end, span: counted, deduct: 0, brk: used ? latest : null, skip: used, sessions: pick(rStart, end, used) };
+    }
+    rate.weeks = rate.span / 7;
+    rate.ready = rate.span >= MIN_DAYS && rate.sessions.length > 0;
+    // το παράθυρο ξεκινά από την επιστροφή από μακρύ διάλειμμα (λιγότερες από 4 εβδομάδες από τότε)
+    rate.sinceBack = !!(lastLong && lastLong.back > first && rate.start === lastLong.back && rate.mode !== 'long' && rate.mode !== 'back');
+    // προπονήσεις που έγιναν / του πλάνου μέσα στο παράθυρο του βαθμού (για τις προτάσεις: χωρίς το διάλειμμα που μένει έξω)
+    const rc = new Map();
+    rate.sessions.forEach((s) => s.pids.forEach((id) => rc.set(id, (rc.get(id) || 0) + 1)));
+    rate.done = [...rc.values()].reduce((a, b) => a + b, 0);
+    rate.planned = plannedPerWeek * rate.weeks;
+    rate.adherence = rate.planned > 0 ? rate.done / rate.planned : null;
+    rate.perWeekDone = rate.weeks ? rate.done / rate.weeks : 0;
+    rate.perProgram = programs.filter((p) => active.includes(p) || rc.has(p.id)).map((p) => ({
+      id: p.id, name: p.name, done: rc.get(p.id) || 0, planned: active.includes(p) ? p.perWeek * rate.weeks : 0, perWeek: active.includes(p) ? p.perWeek : 0,
+    }));
     return {
-      ready: span >= MIN_DAYS, logged: !!first, first, start, end, span, weeks, daysLeft: Math.max(0, MIN_DAYS - span),
+      ready: rate.ready, rate, latestBreak: latest, gapKind: latest && latest.ongoing ? (latest.long ? 'long' : 'short') : null,
+      logged: !!first, first, start, end, span, weeks, daysLeft: Math.max(0, MIN_DAYS - (rate.span || 0)),
       sessions, done, days: sessions.length, planned, plannedPerWeek, perWeekDone: weeks ? done / weeks : 0,
       adherence: planned > 0 ? done / planned : null, perProgram, lastDone, gap: lastDone ? between(lastDone, t) : null, notDone, minDays: MIN_DAYS, window: WINDOW,
     };
@@ -253,7 +333,12 @@
     if (st.perProgram.length) box.appendChild(h('ul', { class: 'cal-pp' }, st.perProgram.map((p) => h('li', {},
       h('span', { class: 'cal-b done', text: lab.get(p.id) }), h('span', { class: 'cal-ppn', text: p.name }),
       h('b', { text: !wk ? String(p.done) : p.planned > 0 ? T(`${p.done} of ${Math.round(p.planned)}`, `${p.done} από ${Math.round(p.planned)}`) : T(`${p.done} (not in your plan)`, `${p.done} (εκτός πλάνου)`) })))));
-    box.appendChild(h('p', { class: 'bd-hint', text: st.ready
+    const r = st.rate || {};
+    const wks = (d) => Math.round(d / 7);
+    if (r.mode === 'long') box.appendChild(h('p', { class: 'cal-brk', text: T(`On a long break (${wks(st.gap)} weeks). “What you did” uses your last 4 weeks of training before it, minus ${nf(r.deduct)}: 0.5 after 1–2 months off, 1 after 2–3 months, 1.5 after that.`, `Σε μακρύ διάλειμμα (${wks(st.gap)} εβδομάδες). Το «Τι έκανες» χρησιμοποιεί τις 4 εβδομάδες προπόνησης πριν από αυτό, μείον ${nf(r.deduct)}: 0,5 μετά από 1–2 μήνες, 1 μετά από 2–3 μήνες, 1,5 μετά.`) }));
+    else if (r.mode === 'back') box.appendChild(h('p', { class: 'cal-brk', text: T(`Back after a ${wks(r.brk.days)}-week break. For your first 2 weeks back, “What you did” uses the 4 weeks before it, minus ${nf(r.deduct)}; then only your training since you came back.`, `Επιστροφή μετά από διάλειμμα ${wks(r.brk.days)} εβδομάδων. Τις 2 πρώτες εβδομάδες το «Τι έκανες» χρησιμοποιεί τις 4 εβδομάδες πριν από αυτό, μείον ${nf(r.deduct)}· μετά μόνο την προπόνηση από την επιστροφή.`) }));
+    else if (r.mode === 'skip') box.appendChild(h('p', { class: 'cal-brk', text: T(`A ${r.skip.days}-day break: up to 4 weeks off costs little, so “What you did” leaves it out and looks further back. The missed sessions still count above.`, `Διάλειμμα ${r.skip.days} ημερών: έως 4 εβδομάδες κοστίζουν λίγο, οπότε το «Τι έκανες» το αφήνει έξω και κοιτάζει πιο πίσω. Οι χαμένες προπονήσεις μετράνε ακόμα παραπάνω.`) }));
+    if (r.mode !== 'long' && r.mode !== 'back') box.appendChild(h('p', { class: 'bd-hint', text: st.ready
       ? T('The review rates these sessions under “What you did”, next to your plan.', 'Η αξιολόγηση βαθμολογεί αυτές τις προπονήσεις στο «Τι έκανες», δίπλα στο πλάνο σου.')
       : T(`${st.daysLeft} more ${st.daysLeft === 1 ? 'day' : 'days'} of logging and the review also rates what you actually did. You can fill in past days too.`, `Ακόμα ${st.daysLeft} ${st.daysLeft === 1 ? 'μέρα' : 'μέρες'} καταγραφής και η αξιολόγηση βαθμολογεί και ό,τι έκανες στην πράξη. Μπορείς να συμπληρώσεις και μέρες που πέρασαν.`) }));
     return box;
@@ -297,6 +382,7 @@
 .cal-pp{list-style:none;margin:10px 0 0;padding:0;display:grid;gap:4px;font-size:.86rem}
 .cal-pp li{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:8px;align-items:center}
 .cal-pp b{font-variant-numeric:tabular-nums;font-weight:600}
+.cal-brk{margin:10px 0 0;padding:8px 10px;border-left:3px solid var(--second);background:var(--surface);border-radius:6px;font-size:.84rem}
 .cal-ppn{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .cal-head{display:flex;align-items:center;gap:6px;margin:16px 0 8px}
 .cal-month{flex:1;margin:0;font-size:1rem;text-align:center}
@@ -348,5 +434,5 @@ td.cal-wk{text-align:center;vertical-align:middle}
   listeners.push(() => { try { window.__mxProgram && window.__mxProgram.onPrograms && window.__mxProgram.onPrograms(); } catch (e) { /* ignore */ } });
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', initCloud); else initCloud();
 
-  window.__mxCal = { stats, sig, mountTab, onChange: (f) => listeners.push(f), data: () => JSON.parse(JSON.stringify(data)) };
+  window.__mxCal = { stats, breaks, sig, mountTab, onChange: (f) => listeners.push(f), data: () => JSON.parse(JSON.stringify(data)) };
 })();
