@@ -150,31 +150,45 @@
     const brs = gaps(doneDates, t);
     const latest = brs.length ? brs[brs.length - 1] : null;
     const lastLong = brs.slice().reverse().find((b) => b.long && !b.ongoing) || null;
-    const pick = (from, to, skip) => doneDates.filter((d) => d >= from && d <= to && !(skip && d >= skip.from && d <= skip.to)).map((d) => ({ date: d, pids: doneOn(d).map((e) => e.pid) }));
-    const before4 = (b) => { const e = b.before; let s0 = addDays(e, -(WINDOW - 1)); if (first > s0) s0 = first; return { start: s0, end: e, span: between(s0, e) + 1 }; };
-    let rate;
-    if (!first) rate = { mode: 'none', start: null, end: null, span: 0, deduct: 0, brk: null, sessions: [] };
+    const before4 = (b) => { const e = b.before; let s0 = addDays(e, -(WINDOW - 1)); if (first > s0) s0 = first; return { start: s0, end: e }; };
+    // οι μέρες που μετράνε (από την πιο πρόσφατη προς τα πίσω)
+    const daysBack = (from, to) => { const out = []; for (let d = to; d >= from; d = addDays(d, -1)) out.push(d); return out; };
+    let rate, counted = [];
+    if (!first) rate = { mode: 'none', deduct: 0, brk: null };
     else if (latest && latest.ongoing && latest.long) {
       const w = before4(latest);
-      rate = { mode: 'long', ...w, deduct: deductFor(latest.days), brk: latest, sessions: pick(w.start, w.end) };
+      counted = daysBack(w.start, w.end);
+      rate = { mode: 'long', deduct: deductFor(latest.days), brk: latest };
     } else if (lastLong && lastLong === latest && lastLong.daysBack < BACK_DAYS) {
       const w = before4(lastLong);
-      rate = { mode: 'back', ...w, deduct: deductFor(lastLong.days) / 2, brk: lastLong, sessions: pick(w.start, w.end) };
+      counted = daysBack(w.start, w.end);
+      rate = { mode: 'back', deduct: deductFor(lastLong.days) / 2, brk: lastLong };
     } else {
       const floor = lastLong && lastLong.back > first ? lastLong.back : first;
       const sb = latest && !latest.long ? { from: latest.from, to: latest.ongoing ? end : latest.to, days: latest.days, ongoing: latest.ongoing } : null;
-      let d = end, counted = 0, rStart = end;
-      while (counted < WINDOW && d >= floor) {
-        if (!(sb && d >= sb.from && d <= sb.to)) { counted++; rStart = d; }
-        d = addDays(d, -1);
-      }
-      const used = sb && counted && sb.to >= rStart && sb.from <= end ? sb : null;
-      rate = { mode: used ? 'skip' : 'normal', start: rStart, end, span: counted, deduct: 0, brk: used ? latest : null, skip: used, sessions: pick(rStart, end, used) };
+      for (let d = end; counted.length < WINDOW && d >= floor; d = addDays(d, -1)) if (!(sb && d >= sb.from && d <= sb.to)) counted.push(d);
+      const rStart = counted.length ? counted[counted.length - 1] : end;
+      const used = sb && counted.length && sb.to >= rStart && sb.from <= end ? sb : null;
+      // sinceBack: το παράθυρο φτάνει ως την επιστροφή από μακρύ διάλειμμα (λιγότερες από 4 εβδομάδες από τότε)
+      rate = { mode: used ? 'skip' : 'normal', deduct: 0, brk: used ? latest : null, skip: used, sinceBack: !!(lastLong && floor === lastLong.back && counted.length < WINDOW) };
     }
-    rate.weeks = rate.span / 7;
-    rate.ready = rate.span >= MIN_DAYS && rate.sessions.length > 0;
-    // το παράθυρο ξεκινά από την επιστροφή από μακρύ διάλειμμα (λιγότερες από 4 εβδομάδες από τότε)
-    rate.sinceBack = !!(lastLong && lastLong.back > first && rate.start === lastLong.back && rate.mode !== 'long' && rate.mode !== 'back');
+    // ολόκληρες εβδομάδες των 7 μετρημένων ημερών, από την πιο πρόσφατη προς τα πίσω· οι μέρες που περισσεύουν στην αρχή
+    // (λιγότερες από 7) μένουν έξω, γιατί οι στόχοι (σετ και φορές ανά μυ) είναι εβδομαδιαίοι
+    const nW = Math.floor(counted.length / 7);
+    const blocks = [];
+    for (let i = nW - 1; i >= 0; i--) {
+      const ds = counted.slice(i * 7, i * 7 + 7);
+      const set = new Set(ds);
+      blocks.push({ start: ds[ds.length - 1], end: ds[0], gap: between(ds[ds.length - 1], ds[0]) + 1 > 7, sessions: doneDates.filter((d) => set.has(d)).map((d) => ({ date: d, pids: doneOn(d).map((e) => e.pid) })) });
+    }
+    rate.blocks = blocks;
+    rate.counted = counted.length;
+    rate.span = nW * 7;
+    rate.weeks = nW;
+    rate.start = blocks.length ? blocks[0].start : null;
+    rate.end = blocks.length ? blocks[blocks.length - 1].end : null;
+    rate.sessions = blocks.flatMap((b) => b.sessions);
+    rate.ready = nW * 7 >= MIN_DAYS && rate.sessions.length > 0;
     // προπονήσεις που έγιναν / του πλάνου μέσα στο παράθυρο του βαθμού (για τις προτάσεις: χωρίς το διάλειμμα που μένει έξω)
     const rc = new Map();
     rate.sessions.forEach((s) => s.pids.forEach((id) => rc.set(id, (rc.get(id) || 0) + 1)));
@@ -187,7 +201,7 @@
     }));
     return {
       ready: rate.ready, rate, latestBreak: latest, gapKind: latest && latest.ongoing ? (latest.long ? 'long' : 'short') : null,
-      logged: !!first, first, start, end, span, weeks, daysLeft: Math.max(0, MIN_DAYS - (rate.span || 0)),
+      logged: !!first, first, start, end, span, weeks, daysLeft: Math.max(0, MIN_DAYS - (rate.counted || 0)),
       sessions, done, days: sessions.length, planned, plannedPerWeek, perWeekDone: weeks ? done / weeks : 0,
       adherence: planned > 0 ? done / planned : null, perProgram, lastDone, gap: lastDone ? between(lastDone, t) : null, notDone, minDays: MIN_DAYS, window: WINDOW,
     };
@@ -335,8 +349,8 @@
       h('b', { text: !wk ? String(p.done) : p.planned > 0 ? T(`${p.done} of ${Math.round(p.planned)}`, `${p.done} από ${Math.round(p.planned)}`) : T(`${p.done} (not in your plan)`, `${p.done} (εκτός πλάνου)`) })))));
     const r = st.rate || {};
     const wks = (d) => Math.round(d / 7);
-    if (r.mode === 'long') box.appendChild(h('p', { class: 'cal-brk', text: T(`On a long break (${wks(st.gap)} weeks). “What you did” uses your last 4 weeks of training before it, minus ${nf(r.deduct)}: 0.5 after 1–2 months off, 1 after 2–3 months, 1.5 after that.`, `Σε μακρύ διάλειμμα (${wks(st.gap)} εβδομάδες). Το «Τι έκανες» χρησιμοποιεί τις 4 εβδομάδες προπόνησης πριν από αυτό, μείον ${nf(r.deduct)}: 0,5 μετά από 1–2 μήνες, 1 μετά από 2–3 μήνες, 1,5 μετά.`) }));
-    else if (r.mode === 'back') box.appendChild(h('p', { class: 'cal-brk', text: T(`Back after a ${wks(r.brk.days)}-week break. For your first 2 weeks back, “What you did” uses the 4 weeks before it, minus ${nf(r.deduct)}; then only your training since you came back.`, `Επιστροφή μετά από διάλειμμα ${wks(r.brk.days)} εβδομάδων. Τις 2 πρώτες εβδομάδες το «Τι έκανες» χρησιμοποιεί τις 4 εβδομάδες πριν από αυτό, μείον ${nf(r.deduct)}· μετά μόνο την προπόνηση από την επιστροφή.`) }));
+    if (r.mode === 'long') box.appendChild(h('p', { class: 'cal-brk', text: T(`On a long break (${wks(st.gap)} weeks). “What you did” uses your last 4 weeks of training before it, minus ${nf(r.deduct, 2)}: 0.5 after 1–2 months off, 1 after 2–3 months, 1.5 after that.`, `Σε μακρύ διάλειμμα (${wks(st.gap)} εβδομάδες). Το «Τι έκανες» χρησιμοποιεί τις 4 εβδομάδες προπόνησης πριν από αυτό, μείον ${nf(r.deduct, 2)}: 0,5 μετά από 1–2 μήνες, 1 μετά από 2–3 μήνες, 1,5 μετά.`) }));
+    else if (r.mode === 'back') box.appendChild(h('p', { class: 'cal-brk', text: T(`Back after a ${wks(r.brk.days)}-week break. For your first 2 weeks back, “What you did” uses the 4 weeks before it, minus ${nf(r.deduct, 2)}; then only your training since you came back.`, `Επιστροφή μετά από διάλειμμα ${wks(r.brk.days)} εβδομάδων. Τις 2 πρώτες εβδομάδες το «Τι έκανες» χρησιμοποιεί τις 4 εβδομάδες πριν από αυτό, μείον ${nf(r.deduct, 2)}· μετά μόνο την προπόνηση από την επιστροφή.`) }));
     else if (r.mode === 'skip') box.appendChild(h('p', { class: 'cal-brk', text: T(`A ${r.skip.days}-day break: up to 4 weeks off costs little, so “What you did” leaves it out and looks further back. The missed sessions still count above.`, `Διάλειμμα ${r.skip.days} ημερών: έως 4 εβδομάδες κοστίζουν λίγο, οπότε το «Τι έκανες» το αφήνει έξω και κοιτάζει πιο πίσω. Οι χαμένες προπονήσεις μετράνε ακόμα παραπάνω.`) }));
     if (r.mode !== 'long' && r.mode !== 'back') box.appendChild(h('p', { class: 'bd-hint', text: st.ready
       ? T('The review rates these sessions under “What you did”, next to your plan.', 'Η αξιολόγηση βαθμολογεί αυτές τις προπονήσεις στο «Τι έκανες», δίπλα στο πλάνο σου.')

@@ -1,5 +1,5 @@
 // Μυϊκός Χάρτης — ελεγκτής εφαρμογής: αναζήτηση, καρτέλες, πρόγραμμα, αξιολόγηση, σύνδεση με τη σκηνή.
-import { __G, T } from './lang.js';
+import { __G, T, LANG } from './lang.js';
 import { MUSCLES, DEPTH_LABEL } from './data/muscles.js';
 import { EXERCISES } from './data/exercises.js';
 import './data/lang-apply.js';
@@ -827,20 +827,37 @@ function muscleStatus(m) {
   return out.join(' ');
 }
 
-// ανάλυση του βαθμού ενός μυός ανά καρτέλα της αξιολόγησης
+// ο βαθμός του μυός (η προπόνησή του) και τα άλλα σήματα για τον ίδιο μυ, που μετράνε στους δικούς τους παράγοντες
 function muscleParts(m, result) {
   if (m.V <= 0) return '';
   const g = result.goal;
   const rows = [];
+  const tgt = g && m.min !== m.baseMin ? T(`target ${m.min}+ sets for ${g.label.toLowerCase()}`, `στόχος ${m.min}+ σετ για ${g.label.toLowerCase()}`) : T(`target ${m.min}+ sets`, `στόχος ${m.min}+ σετ`);
   rows.push([T('Sets & times a week', 'Σετ & φορές την εβδομάδα'), result.mode === 'done' ? T('Calendar', 'Ημερολόγιο') : T('Programs', 'Προγράμματα'), nf(m.base) + '/10',
-    g && m.min !== m.baseMin ? T(`target ${m.min}+ sets for ${g.label.toLowerCase()}`, `στόχος ${m.min}+ σετ για ${g.label.toLowerCase()}`) : T(`target ${m.min}+ sets`, `στόχος ${m.min}+ σετ`)]);
+    tgt + (m.weeks ? T(` · met in ${m.met} of ${m.weeks.length} weeks`, ` · πιάστηκε ${m.met} από ${m.weeks.length} εβδομάδες`) : '') + T(' · this muscle’s score', ' · ο βαθμός του μυός')]);
   const hold = !!(g && g.hold);
   if (m.prog != null) rows.push([hold ? T('Loads held', 'Διατήρηση φορτίων') : T('Load progression', 'Πρόοδος φορτίου'), T('Progress', 'Πρόοδος'), nf(m.prog) + '/10',
-    T(`${m.logged} of ${m.contrib.length} exercises logged`, `${m.logged} από ${m.contrib.length} ασκήσεις καταγεγραμμένες`)]);
+    T(`${m.logged} of ${m.contrib.length} exercises logged · counts in the ${hold ? 'Loads held' : 'Progressive overload'} factor`, `${m.logged} από ${m.contrib.length} ασκήσεις καταγεγραμμένες · μετράει στον παράγοντα ${hold ? 'Διατήρηση φορτίων' : 'Πρόοδος φορτίου'}`)]);
   if (m.trend) rows.push([m.trend.name, T('Body', 'Σώμα'), (m.trend.delta >= 0 ? '+' : '−') + window.__mxBody.fmtCm(Math.abs(m.trend.delta)) + ' cm',
-    T(`in ${m.trend.weeks} weeks`, `σε ${m.trend.weeks} εβδομάδες`) + (m.trendPenalty ? T(' · not growing: −0.5', ' · δεν μεγαλώνει: −0,5') : '')]);
-  const formula = m.prog != null ? T(`Score = 85% sets & frequency + 15% ${hold ? 'loads held' : 'progression'}${m.trendPenalty ? ' − 0.5' : ''} = ${nf(m.score)}`, `Βαθμός = 85% σετ & συχνότητα + 15% ${hold ? 'διατήρηση φορτίων' : 'πρόοδος'}${m.trendPenalty ? ' − 0,5' : ''} = ${nf(m.score)}`) : '';
-  return `<ul class="rv-mparts">${rows.map(([a, tab, v, note]) => `<li><span>${esc(a)} <small>· ${esc(tab)}</small></span><b>${esc(v)}</b><small>${esc(note)}</small></li>`).join('')}</ul>${formula ? `<p class="rv-mformula">${esc(formula)}</p>` : ''}`;
+    T(`in ${m.trend.weeks} weeks`, `σε ${m.trend.weeks} εβδομάδες`) + (m.flat ? T(' · not growing', ' · δεν μεγαλώνει') : '') + T(' · counts in Body results', ' · μετράει στα Αποτελέσματα σώματος')]);
+  return `<ul class="rv-mparts">${rows.map(([a, tab, v, note]) => `<li><span>${esc(a)} <small>· ${esc(tab)}</small></span><b>${esc(v)}</b><small>${esc(note)}</small></li>`).join('')}</ul>`;
+}
+
+// εβδομάδες του Ημερολογίου για έναν μυ: πιάστηκε ο εβδομαδιαίος στόχος (σετ και φορές);
+const shortDate = (d) => { const [y, mo, da] = d.split('-').map(Number); return new Date(y, mo - 1, da, 12).toLocaleDateString(LANG === 'en' ? 'en-GB' : 'el-GR', { day: 'numeric', month: 'short' }); };
+const WK_MARK = { met: '✓', part: '½', miss: '✗' };
+function weekMarks(m) {
+  if (!m.weeks) return '';
+  return `<span class="rv-wks" aria-hidden="true">${m.weeks.map((w) => `<i class="wk-${w.state}"></i>`).join('')}</span><span class="sr">${esc(T(`, weekly target met in ${m.met} of ${m.weeks.length} weeks`, `, εβδομαδιαίος στόχος σε ${m.met} από ${m.weeks.length} εβδομάδες`))}</span>`;
+}
+function weekTable(m) {
+  if (!m.weeks) return '';
+  const fq = m.freqTarget ?? RULES.freqTarget;
+  const times = (x) => (x === 1 ? T('1 time', '1 φορά') : T(`${x} times`, `${x} φορές`));
+  return `<div class="rv-wtab">
+    <p class="rv-wh">${esc(T(`Week by week: target ${m.min}+ sets over ${fq === 1 ? '1 session' : `${fq} sessions`}. Met in ${m.met} of ${m.weeks.length} weeks.`, `Εβδομάδα με εβδομάδα: στόχος ${m.min}+ σετ σε ${fq === 1 ? '1 προπόνηση' : `${fq} προπονήσεις`}. Πιάστηκε ${m.met} από ${m.weeks.length} εβδομάδες.`))}</p>
+    <ul class="rv-wlist">${m.weeks.map((w) => `<li class="wk-${w.state}"><span class="rv-wm" aria-hidden="true">${WK_MARK[w.state]}</span><span>${esc(`${shortDate(w.start)} – ${shortDate(w.end)}`)}${w.gap ? ` <small>${esc(T('break left out', 'χωρίς το διάλειμμα'))}</small>` : ''}</span><b>${esc(T(`${nf(w.V)} sets · ${times(w.hits)}`, `${nf(w.V)} σετ · ${times(w.hits)}`))}</b><small>${esc(w.met ? T('target met', 'ο στόχος πιάστηκε') : w.state === 'part' ? T(`short of the target (${w.V < m.min ? `${nf(m.min - w.V)} sets` : ''}${w.V < m.min && w.hits < fq ? ', ' : ''}${w.hits < fq ? (fq - w.hits === 1 ? '1 session' : `${fq - w.hits} sessions`) : ''})`, `κάτω από τον στόχο (${w.V < m.min ? `${nf(m.min - w.V)} σετ` : ''}${w.V < m.min && w.hits < fq ? ', ' : ''}${w.hits < fq ? (fq - w.hits === 1 ? '1 προπόνηση' : `${fq - w.hits} προπονήσεις`) : ''})`) : w.V <= 0 ? T('not trained', 'δεν δούλεψε') : T('missed: under half the sets', 'χάθηκε: κάτω από τα μισά σετ'))}</small></li>`).join('')}</ul>
+  </div>`;
 }
 
 function vbar(m) {
@@ -917,17 +934,18 @@ function goalNote(result) {
 function tabMuscles(result, plan) {
   const doneMode = result.mode === 'done';
   return `
-    <p class="sub">${T('Each rating uses all the review tabs: the sets and times a week of the Programs tab, the loads of the Progress tab, the rules of your primary goal (Goals tab) and your body measurements (Body tab). Sets a week (primary muscle = 1 set, secondary = ½) · times a week · score. Tap a muscle, here or on the body, for details.', 'Κάθε βαθμός χρησιμοποιεί όλες τις καρτέλες της αξιολόγησης: τα σετ και τις φορές την εβδομάδα της καρτέλας Προγράμματα, τα φορτία της καρτέλας Πρόοδος, τους κανόνες του κύριου στόχου σου (καρτέλα Στόχοι) και τις μετρήσεις του σώματός σου (καρτέλα Σώμα). Σετ την εβδομάδα (κύριος μυς = 1 σετ, βοηθητικός = ½) · φορές την εβδομάδα · βαθμός. Πάτα έναν μυ, εδώ ή πάνω στο σώμα, για λεπτομέρειες.')}</p>
-    ${doneMode ? `<p class="rv-note"><span>${esc(T('These figures are what you did: weekly averages of the sessions in your Calendar. Switch to “Your plan” at the top to see the plan as written.', 'Αυτά τα νούμερα είναι ό,τι έκανες: μέσοι όροι ανά εβδομάδα από τις προπονήσεις του Ημερολογίου. Πάτα «Το πλάνο σου» πάνω για να δεις το πλάνο όπως είναι γραμμένο.'))}</span></p>` : ''}
+    <p class="sub">${T('Each muscle is rated on its training for your goal: sets a week (primary muscle = 1 set, secondary = ½), times a week and sets per session. Its loads (Progress tab) and its measurement (Body tab) show in the details and count in their own factors. Tap a muscle, here or on the body, for details.', 'Κάθε μυς βαθμολογείται για την προπόνησή του με βάση τον στόχο σου: σετ την εβδομάδα (κύριος μυς = 1 σετ, βοηθητικός = ½), φορές την εβδομάδα και σετ ανά προπόνηση. Τα φορτία του (καρτέλα Πρόοδος) και η περιφέρειά του (καρτέλα Σώμα) φαίνονται στις λεπτομέρειες και μετράνε στους δικούς τους παράγοντες. Πάτα έναν μυ, εδώ ή πάνω στο σώμα, για λεπτομέρειες.')}</p>
+    ${doneMode ? `<p class="rv-note"><span>${esc(T(`What you did, week by week: each of your last ${result.weeks} whole weeks in the Calendar is checked on its own, and the marks show whether the muscle got its weekly sets and times (✓ met, ½ short, ✗ missed). The score is the average of the weeks; the sets and times are weekly averages. Switch to “Your plan” at the top to see the plan as written.`, `Τι έκανες, εβδομάδα με εβδομάδα: καθεμία από τις τελευταίες ${result.weeks} ολόκληρες εβδομάδες του Ημερολογίου ελέγχεται χωριστά, και τα σημάδια δείχνουν αν ο μυς πήρε τα εβδομαδιαία σετ και τις φορές του (✓ στόχος, ½ λίγο κάτω, ✗ χάθηκε). Ο βαθμός είναι ο μέσος όρος των εβδομάδων· τα σετ και οι φορές είναι μέσοι όροι ανά εβδομάδα. Πάτα «Το πλάνο σου» πάνω για το πλάνο όπως είναι γραμμένο.`))}</span></p>` : ''}
     ${goalNote(result)}
     ${result.groups.map((g) => `
       <h3 class="rv-ghead" id="rvg-${g.id}"><span>${esc(g.name)}</span>${pill(g.score, g.band)}</h3>
       <ul class="rv-mrows">${g.muscles.map((m) => {
         const open = rv.muscle === m.id;
         return `<li>
-          <button type="button" class="rv-mrow${open ? ' open' : ''}" data-m="${m.id}" data-key="m:${m.id}" aria-expanded="${open}">
+          <button type="button" class="rv-mrow${open ? ' open' : ''}${m.weeks ? ' wk' : ''}" data-m="${m.id}" data-key="m:${m.id}" aria-expanded="${open}">
             <i class="dot" style="background:${BANDS[m.band].color}"></i>
             <span class="rv-mname">${esc(m.name)}</span>
+            ${weekMarks(m)}
             <span class="rv-mnum">${nf(m.V)} <small>${setsWord(m.V)}</small></span>
             <span class="rv-mnum">${nf(m.hits)}×</span>
             ${pill(m.score, m.band)}
@@ -937,6 +955,7 @@ function tabMuscles(result, plan) {
             ${vbar(m)}
             <p>${esc(muscleStatus(m))}</p>
             ${doneMode && plan ? `<p class="rv-mplan">${esc(T(`Your plan: ${nf(plan.byId[m.id].V)} sets, ${nf(plan.byId[m.id].hits)}× a week. Done: ${nf(m.V)} sets, ${nf(m.hits)}× a week.`, `Το πλάνο σου: ${nf(plan.byId[m.id].V)} σετ, ${nf(plan.byId[m.id].hits)}× την εβδομάδα. Έγιναν: ${nf(m.V)} σετ, ${nf(m.hits)}× την εβδομάδα.`))}</p>` : ''}
+            ${weekTable(m)}
             ${muscleParts(m, result)}
             ${m.contrib.length ? `<ul class="rv-contrib">${m.contrib.map((c) => `<li><span>${esc(c.ex.el)} <small>· ${esc(c.program.name)} · ${c.sets} ${setsWord(c.sets)}${c.perWeek !== 1 ? ` × ${nf(c.perWeek)}` : ''}${c.role < 1 ? T(' · secondary ½', ' · βοηθητικός ½') : ''} · ${c.level ? esc(window.__mxProg.setsText(c.level.cur.sets)) : T('no logged load', 'χωρίς καταγραφή φορτίου')}</small></span><b>${nf(c.weekly)}</b></li>`).join('')}</ul>` : ''}
             <div class="actions"><button type="button" class="btn" data-look="${m.id}">${T('Show on the body', 'Δες στο σώμα')}</button><button type="button" class="btn ghost" data-exs="${esc(unitOf(m.ids[0]))}">${T('Exercises for this muscle', 'Ασκήσεις για τον μυ')}</button></div>
@@ -956,7 +975,7 @@ function actionLabel(a, progs) {
     return T(`Do “${esc(p?.name)}” ${a.n}×/week`, `Κάνε το «${esc(p?.name)}» ${a.n}×/εβδ.`);
   }
   if (a.type === 'progress') return T('Open Progress tab', 'Άνοιξε την Πρόοδο');
-  if (a.type === 'tab') return a.id === 'goals' ? T('Open Goals', 'Άνοιξε τους Στόχους') : a.id === 'calendar' ? T('Open Calendar', 'Άνοιξε το Ημερολόγιο') : T('Open Body', 'Άνοιξε το Σώμα');
+  if (a.type === 'tab') return a.id === 'goals' ? T('Open Goals', 'Άνοιξε τους Στόχους') : a.id === 'calendar' ? T('Open Calendar', 'Άνοιξε το Ημερολόγιο') : a.id === 'muscles' ? T('Open Muscles', 'Άνοιξε τους Μύες') : a.id === 'progress' ? T('Open Progress tab', 'Άνοιξε την Πρόοδο') : T('Open Body', 'Άνοιξε το Σώμα');
   return '';
 }
 
@@ -1054,6 +1073,19 @@ function tabTips(result, progs, opts = {}) {
     ${sourcesHtml(result.goal)}`;
 }
 
+// οι τρεις παράγοντες του συνολικού βαθμού: Προπόνηση, Πρόοδος φορτίου, Αποτελέσματα σώματος
+const pctPill = (p) => { const b = bandForScore(Math.min(10, p / 10)); return `<span class="rv-pill" style="background:${BANDS[b].color};color:${BAND_INK[b]}">${Math.round(p)}%</span>`; };
+function factorCards(result) {
+  const F = Object.fromEntries((result.factors || []).map((f) => [f.id, f]));
+  const share = (id) => (F[id] ? `${Math.round(100 * F[id].share)}%` : '');
+  const card = (id, tab, name, note, score) => `<button type="button" class="rv-fac" data-tab="${tab}" data-key="fac:${id}"><span class="rv-fac-n">${name}</span><small>${note}</small>${score != null ? pill(score, bandForScore(score)) : '<span class="rv-pill rv-pill-na">–</span>'}</button>`;
+  const hold = !!(result.goal && result.goal.hold);
+  const br = result.bodyRes;
+  return card('training', 'muscles', T('Training', 'Προπόνηση'), `${share('training')} · ${result.mode === 'done' ? T('your Calendar', 'το Ημερολόγιό σου') : T('your plan', 'το πλάνο σου')}`, result.sub.training)
+    + (F.overload ? card('overload', 'progress', hold ? T('Loads held', 'Διατήρηση φορτίων') : T('Progressive overload', 'Πρόοδος φορτίου'), `${share('overload')} · ${T('Progress tab', 'καρτέλα Πρόοδος')}`, F.overload.score) : '')
+    + card('body', 'body', T('Body results', 'Αποτελέσματα σώματος'), F.body ? `${share('body')} · ${T('Body tab', 'καρτέλα Σώμα')}` : br && br.stale ? T('not counted: measure again', 'δεν μετράει: μετρήσου ξανά') : T('not counted yet: needs 2 measurements', 'δεν μετράει ακόμα: θέλει 2 μετρήσεις'), F.body ? F.body.score : null);
+}
+
 // τι βαθμολογεί το «Τι έκανες»: κανονικά, χωρίς σύντομο διάλειμμα, σε μακρύ διάλειμμα ή μετά την επιστροφή
 function doneNote(cal, plan, pct, period) {
   const r = cal.rate;
@@ -1062,9 +1094,9 @@ function doneNote(cal, plan, pct, period) {
   if (r.mode === 'long') return T(`On a long break: ${wk(cal.gap)} weeks since your last session. Rated on your last 4 weeks of training before it, minus ${nf(r.deduct, 2)} for the break.`, `Σε μακρύ διάλειμμα: ${wk(cal.gap)} εβδομάδες από την τελευταία προπόνηση. Βαθμός από τις 4 εβδομάδες προπόνησης πριν από αυτό, μείον ${nf(r.deduct, 2)} για το διάλειμμα.`) + planTxt;
   if (r.mode === 'back') return T(`Back after a ${wk(r.brk.days)}-week break: for your first 2 weeks back, rated on the 4 weeks of training before it, minus ${nf(r.deduct, 2)}.`, `Επιστροφή μετά από διάλειμμα ${wk(r.brk.days)} εβδομάδων: τις 2 πρώτες εβδομάδες, βαθμός από τις 4 εβδομάδες προπόνησης πριν από αυτό, μείον ${nf(r.deduct, 2)}.`) + planTxt;
   const n = r.sessions.length;
-  if (r.mode === 'skip') return T(`Rated on the ${n} sessions in your last 4 weeks of training; your ${r.skip.days}-day break is left out (the missed sessions still count in Sessions done).`, `Βαθμός από τις ${n} προπονήσεις των τελευταίων 4 εβδομάδων προπόνησης· το διάλειμμα ${r.skip.days} ημερών μένει έξω (οι χαμένες προπονήσεις μετράνε ακόμα στις «Προπονήσεις»).`) + planTxt;
+  if (r.mode === 'skip') return T(`Rated on the ${n} sessions of your last ${r.weeks} whole weeks of training; your ${r.skip.days}-day break is left out (the Calendar tab still shows the missed sessions).`, `Βαθμός από τις ${n} προπονήσεις των τελευταίων ${r.weeks} ολόκληρων εβδομάδων προπόνησης· το διάλειμμα ${r.skip.days} ημερών μένει έξω (η καρτέλα Ημερολόγιο δείχνει ακόμα τις χαμένες προπονήσεις).`) + planTxt;
   const rp = r.adherence != null ? Math.round(100 * r.adherence) : pct;
-  if (r.sinceBack) return T(`Rated on the ${n} sessions in the ${r.span} days since your break${rp != null ? ` (${rp}% of your plan)` : ''}.`, `Βαθμός από τις ${n} προπονήσεις των ${r.span} ημερών από την επιστροφή σου${rp != null ? ` (${rp}% του πλάνου)` : ''}.`) + planTxt;
+  if (r.sinceBack) return T(`Rated on the ${n} sessions of your last ${r.weeks} whole weeks, since your break${rp != null ? ` (${rp}% of your plan)` : ''}.`, `Βαθμός από τις ${n} προπονήσεις των τελευταίων ${r.weeks} ολόκληρων εβδομάδων, μετά το διάλειμμα${rp != null ? ` (${rp}% του πλάνου)` : ''}.`) + planTxt;
   return T(`Rated on the ${n} sessions you logged in the ${period}${rp != null ? ` (${rp}% of your plan)` : ''}.`, `Βαθμός από τις ${n} προπονήσεις που κατέγραψες τις ${period}${rp != null ? ` (${rp}% του πλάνου)` : ''}.`) + planTxt;
 }
 
@@ -1083,7 +1115,7 @@ function renderReview({ fresh = false, ifChanged = false, scrollTo = null, focus
   // το πλάνο όπως είναι γραμμένο και, όταν το Ημερολόγιο καλύπτει ≥ 2 εβδομάδες, ό,τι έγινε στην πράξη
   const plan = analyze(progs, exById);
   const cal = ready && window.__mxCal ? window.__mxCal.stats(progs) : null;
-  const done = cal && cal.ready ? analyze(progs, exById, { done: { sessions: cal.rate.sessions, weeks: cal.rate.weeks, deduct: cal.rate.deduct } }) : null;
+  const done = cal && cal.ready ? analyze(progs, exById, { done: { sessions: cal.rate.sessions, weeks: cal.rate.weeks, blocks: cal.rate.blocks, deduct: cal.rate.deduct } }) : null;
   const result = done && rv.view !== 'plan' ? done : plan;
   lastResult = ready ? result : null;
   lastPlan = ready ? plan : null; lastDone = done; lastCal = cal;
@@ -1114,8 +1146,9 @@ function renderReview({ fresh = false, ifChanged = false, scrollTo = null, focus
   const nSess = result.weeklySessions;
   // «Τι έκανες» / «Το πλάνο σου»
   const rspan = cal && cal.rate ? cal.rate.span : 0;
-  const period = rspan >= 28 ? T('last 4 weeks', 'τελευταίες 4 εβδομάδες') : T(`last ${rspan} days`, `τελευταίες ${rspan} μέρες`);
-  const pct = cal && cal.adherence != null ? Math.round(100 * cal.adherence) : null;
+  const period = rspan >= 28 ? T('last 4 weeks', 'τελευταίες 4 εβδομάδες') : T(`last ${Math.round(rspan / 7)} weeks`, `τελευταίες ${Math.round(rspan / 7)} εβδομάδες`);
+  // προπονήσεις που έγιναν / του πλάνου, στο ίδιο παράθυρο με τον βαθμό (ολόκληρες εβδομάδες)
+  const pct = cal && cal.rate && cal.rate.adherence != null ? Math.round(100 * cal.rate.adherence) : cal && cal.adherence != null ? Math.round(100 * cal.adherence) : null;
   const viewBar = done ? `<div class="rv-view">
       <div class="seg" role="group" aria-label="${esc(T('Score from', 'Βαθμός από'))}"><button type="button" data-view="done" data-key="view:done" aria-pressed="${result === done}">${T('What you did', 'Τι έκανες')}</button><button type="button" data-view="plan" data-key="view:plan" aria-pressed="${result === plan}">${T('Your plan', 'Το πλάνο σου')}</button></div>
       <p class="rv-viewnote">${result === done ? doneNote(cal, plan, pct, period)
@@ -1135,13 +1168,14 @@ function renderReview({ fresh = false, ifChanged = false, scrollTo = null, focus
     </div>
     ${viewBar}
     ${rv.flash ? `<p class="rv-flash" role="status">${esc(rv.flash)}</p>` : ''}
+    <div class="rv-factors">${factorCards(result)}</div>
     <div class="rv-subs">
       <div><span>${T('Volume', 'Όγκος')}</span>${pill(result.sub.volume, bandForScore(result.sub.volume))}</div>
       <div><span>${T('Frequency', 'Συχνότητα')}</span>${pill(result.sub.frequency, bandForScore(result.sub.frequency))}</div>
       <div><span>${T('Balance', 'Ισορροπία')}</span>${pill(result.sub.balance, bandForScore(result.sub.balance))}</div>
-      <div><span>${result.goal?.hold ? T('Loads held', 'Διατήρηση φορτίων') : T('Progression', 'Πρόοδος φορτίου')}</span>${pill(result.sub.overload, bandForScore(result.sub.overload))}</div>
-      ${done && pct != null ? `<button type="button" class="rv-subbtn" data-tab="calendar" data-key="sub:cal"><span>${T('Sessions done', 'Προπονήσεις')}</span><span class="rv-pill" style="background:${BANDS[bandForScore(Math.min(10, pct / 10))].color};color:${BAND_INK[bandForScore(Math.min(10, pct / 10))]}">${pct}%</span></button>` : ''}
-      ${result.sub.goals != null ? `<button type="button" class="rv-subbtn" data-tab="goals" data-key="sub:goals"><span>${T('Goals', 'Στόχοι')}</span>${pill(result.sub.goals, bandForScore(result.sub.goals))}</button>` : ''}
+      ${result.sub.routine != null ? `<button type="button" class="rv-subbtn" data-tab="goals" data-key="sub:goals"><span>${T('Workouts & bones', 'Προπονήσεις & οστά')}</span>${pill(result.sub.routine, bandForScore(result.sub.routine))}</button>` : ''}
+      ${result.targets ? `<button type="button" class="rv-subbtn" data-tab="muscles" data-key="sub:targets"><span>${T('Weekly targets', 'Εβδομαδιαίοι στόχοι')}</span>${pctPill(result.targets.pct)}</button>` : ''}
+      ${done && pct != null ? `<button type="button" class="rv-subbtn" data-tab="calendar" data-key="sub:cal"><span>${T('Sessions done', 'Προπονήσεις')}</span>${pctPill(pct)}</button>` : ''}
     </div>
     <div class="rv-gbars">${result.groups.map((g) => `
       <button type="button" class="rv-gbar" data-group="${g.id}" data-key="g:${g.id}">
@@ -1162,13 +1196,13 @@ function renderReview({ fresh = false, ifChanged = false, scrollTo = null, focus
         <li>${T('Abs are scored differently: only direct ab exercises count (the big lifts maintain the abs but hardly grow them), the target is 8–16 hard sets a week over at least 2 sessions, and up to about 8 sets in one session (abs recover fast, so total weekly sets matter more than how often).', 'Οι κοιλιακοί βαθμολογούνται αλλιώς: μετράνε μόνο οι ασκήσεις κοιλιακών (τα μεγάλα πολυαρθρικά τους διατηρούν αλλά σχεδόν δεν τους μεγαλώνουν), ο στόχος είναι 8–16 σκληρά σετ την εβδομάδα σε τουλάχιστον 2 προπονήσεις και έως ~8 σετ σε μία (αναρρώνουν γρήγορα, οπότε μετράνε περισσότερο τα συνολικά σετ της εβδομάδας παρά η συχνότητα).')}</li>
         <li>${T('Frequency: each muscle at least twice a week (a session counts when it gives the muscle 1.5 sets or more). With maintenance as your goal, once a week is enough.', 'Συχνότητα: κάθε μυς τουλάχιστον 2 φορές την εβδομάδα (μια προπόνηση μετράει αν δίνει ≥1,5 σετ στον μυ). Με στόχο τη διατήρηση αρκεί 1 φορά την εβδομάδα.')}</li>
         <li>${T('Distribution: up to about 10 sets for the same muscle in one session.', 'Κατανομή: έως ~10 σετ για τον ίδιο μυ σε μία προπόνηση.')}</li>
-        <li>${T('Muscle score, from all the review tabs: 85% sets & frequency (Programs tab: 70% volume + 25% frequency + 5% distribution) + 15% load progression of the exercises that train it (Progress tab, weighted by their sets). A measurement that has not grown for 6+ weeks while your goal is muscle gain (Body tab) takes 0.5 off. Group score = average of its muscles, with the big muscles counting three times.', 'Βαθμός μυός, από όλες τις καρτέλες της αξιολόγησης: 85% σετ & συχνότητα (καρτέλα Προγράμματα: 70% όγκος + 25% συχνότητα + 5% κατανομή) + 15% πρόοδος φορτίου των ασκήσεων που τον δουλεύουν (καρτέλα Πρόοδος, με βάρος τα σετ τους). Μια περιφέρεια που δεν μεγαλώνει 6+ εβδομάδες ενώ ο στόχος σου είναι η μυϊκή ανάπτυξη (καρτέλα Σώμα) αφαιρεί 0,5. Ομάδα = μέσος όρος των μυών της, με τους μεγάλους μύες να μετράνε τριπλά.')}</li>
-        <li>${T('What you did and your plan: once your Calendar tab covers 2 weeks, the score is worked out twice. “What you did” applies the same rules (sets and times a week per muscle, bones, workouts a week) to the sessions you logged in the last 4 weeks, as a weekly average; “Your plan” rates the plan as written. Sessions done = sessions logged ÷ sessions in your plan; it is shown on its own and not added again, because the missed sets already lower “What you did”.', 'Τι έκανες και το πλάνο σου: μόλις η καρτέλα Ημερολόγιο καλύψει 2 εβδομάδες, ο βαθμός βγαίνει δύο φορές. Το «Τι έκανες» εφαρμόζει τους ίδιους κανόνες (σετ και φορές την εβδομάδα ανά μυ, οστά, προπονήσεις την εβδομάδα) στις προπονήσεις που κατέγραψες τις τελευταίες 4 εβδομάδες, ως μέσο όρο ανά εβδομάδα· το «Το πλάνο σου» βαθμολογεί το πλάνο όπως είναι γραμμένο. Προπονήσεις = όσες καταγράφηκαν ÷ όσες έχει το πλάνο σου· φαίνεται χωριστά και δεν προστίθεται ξανά, γιατί τα σετ που χάθηκαν ήδη χαμηλώνουν το «Τι έκανες».')}</li>
+        <li>${T('Muscle score = its training: 70% volume + 25% frequency + 5% distribution. With the Calendar it is worked out for each week on its own and then averaged, so a week that misses the target counts against it. The loads of its exercises (Progress tab) and its measurement (Body tab) are shown with each muscle and count in their own factors. Group score = average of its muscles, with the big muscles counting three times.', 'Βαθμός μυός = η προπόνησή του: 70% όγκος + 25% συχνότητα + 5% κατανομή. Με το Ημερολόγιο βγαίνει για κάθε εβδομάδα χωριστά και μετά ο μέσος όρος, οπότε μια εβδομάδα που δεν πιάνει τον στόχο μετράει εναντίον του. Τα φορτία των ασκήσεών του (καρτέλα Πρόοδος) και η περιφέρειά του (καρτέλα Σώμα) φαίνονται σε κάθε μυ και μετράνε στους δικούς τους παράγοντες. Βαθμός ομάδας = μέσος όρος των μυών της, με τους μεγάλους μύες να μετράνε τρεις φορές.')}</li>
+        <li>${T('What you did and your plan: once your Calendar tab covers 2 whole weeks, the Training factor is worked out twice. “What you did” takes your last 4 weeks of logged sessions (whole weeks only) and checks each week on its own: did each muscle get its weekly sets and times for your goal? A muscle’s score is the average of its weeks, and Weekly targets is the share of muscle-weeks that met the target (big muscles count more). “Your plan” rates the plan as written. Sessions done = sessions logged ÷ sessions in your plan; it is shown on its own and not added again, because the missed sets already lower the weekly scores.', 'Τι έκανες και το πλάνο σου: μόλις η καρτέλα Ημερολόγιο καλύψει 2 ολόκληρες εβδομάδες, ο παράγοντας Προπόνηση βγαίνει δύο φορές. Το «Τι έκανες» παίρνει τις προπονήσεις των τελευταίων 4 εβδομάδων (μόνο ολόκληρες εβδομάδες) και ελέγχει κάθε εβδομάδα χωριστά: πήρε κάθε μυς τα εβδομαδιαία σετ και τις φορές που θέλει ο στόχος σου; Ο βαθμός του μυός είναι ο μέσος όρος των εβδομάδων του, και οι «Εβδομαδιαίοι στόχοι» είναι το ποσοστό των εβδομάδων ανά μυ που έπιασαν τον στόχο (οι μεγάλοι μύες μετράνε περισσότερο). Το «Το πλάνο σου» βαθμολογεί το πλάνο όπως είναι γραμμένο. Προπονήσεις = όσες καταγράφηκαν ÷ όσες έχει το πλάνο σου· φαίνεται χωριστά και δεν προστίθεται ξανά, γιατί τα σετ που χάθηκαν ήδη χαμηλώνουν τους εβδομαδιαίους βαθμούς.')}</li>
         <li>${T('Breaks (Calendar tab): up to 7 days without a session is normal. A break of 8–28 days is left out of “What you did”, which reaches back to cover 4 weeks of training (only the most recent break). After more than 28 days without a session, strength and muscle start to go, so “What you did” becomes your last 4 weeks of training minus 0.5 (1–2 months off), 1 (2–3 months) or 1.5 (more); the deduction halves for your first 2 weeks back, then the score rates only your training since you came back. The size of the deduction is a cautious practical rule: research shows losses grow with time off but gives no score scale.', 'Διαλείμματα (καρτέλα Ημερολόγιο): έως 7 μέρες χωρίς προπόνηση είναι κανονικό. Ένα διάλειμμα 8–28 ημερών μένει έξω από το «Τι έκανες», που πηγαίνει πιο πίσω για να καλύψει 4 εβδομάδες προπόνησης (μόνο το πιο πρόσφατο διάλειμμα). Μετά από πάνω από 28 μέρες χωρίς προπόνηση η δύναμη και οι μύες αρχίζουν να μειώνονται, οπότε το «Τι έκανες» γίνεται οι τελευταίες 4 εβδομάδες προπόνησης μείον 0,5 (1–2 μήνες), 1 (2–3 μήνες) ή 1,5 (περισσότερο)· η αφαίρεση μισή τις 2 πρώτες εβδομάδες μετά την επιστροφή, και μετά βαθμολογείται μόνο η προπόνηση από την επιστροφή. Το μέγεθος της αφαίρεσης είναι συντηρητικός πρακτικός κανόνας: η έρευνα δείχνει ότι η απώλεια μεγαλώνει με τον χρόνο, αλλά δεν δίνει κλίμακα βαθμού.')}</li>
-        <li>${T('Overall score = 87% the muscles + 13% balance (push/pull, quads/hamstrings, upper/lower body).', 'Συνολικός βαθμός = 87% οι μύες + 13% ισορροπία (ώθηση/έλξη, τετρακέφαλοι/οπίσθιοι, άνω/κάτω σώμα).')}</li>
-        <li>${T('Goals: once you choose a goal or add body data (Goals and Body tabs), 10% of the score is how well the plan fits your goal: workouts a week, volume, loads and bone loading for that goal, and, once you have measurements over 2+ weeks, whether your weight is moving at the right pace for it. With muscle gain, your target weight sets that pace: a small surplus when it is above your weight, a stable weight when it is the same, and building muscle while slowly losing fat when it is below.', 'Στόχοι: μόλις διαλέξεις στόχο ή προσθέσεις στοιχεία σώματος (καρτέλες Στόχοι και Σώμα), το 10% του βαθμού είναι πόσο ταιριάζει το πρόγραμμα στον στόχο σου: προπονήσεις την εβδομάδα, όγκος, φορτία και φόρτιση οστών για αυτόν τον στόχο και, όταν υπάρχουν μετρήσεις 2+ εβδομάδων, αν το βάρος σου κινείται με τον σωστό ρυθμό γι’ αυτόν. Στη μυϊκή ανάπτυξη τον ρυθμό τον ορίζει το βάρος-στόχος: μικρό πλεόνασμα όταν είναι πάνω από το βάρος σου, σταθερό βάρος όταν είναι το ίδιο και μύες με αργή απώλεια λίπους όταν είναι κάτω.')}</li>
-        <li>${T('Bones: fat, muscle and bone add up to 100% of your body (Body tab), and the bone figure of a home scale is an estimate, not a measurement of bone density. The review checks what does protect bone: how many sessions a week include heavy lifts for the legs, hips and back (bone guidelines ask for 2–3). This is part of the Goals figure, and the suggestions add bone advice for your goal.', 'Οστά: λίπος, μύες και οστά κάνουν το 100% του σώματος (καρτέλα Σώμα), και το νούμερο των οστών σε μια οικιακή ζυγαριά είναι εκτίμηση, όχι μέτρηση οστικής πυκνότητας. Η αξιολόγηση ελέγχει αυτό που πράγματι προστατεύει τα οστά: πόσες προπονήσεις την εβδομάδα έχουν βαριές ασκήσεις για πόδια, ισχίο και πλάτη (οι οδηγίες για τα οστά ζητούν 2–3). Μετράει μέσα στον δείκτη «Στόχοι», και οι προτάσεις προσθέτουν συμβουλές για τα οστά ανάλογα με τον στόχο σου.')}</li>
-        <li>${T('Progressive overload (the Progression figure above): half is how many of your exercises have logged sets, the other half is whether you keep raising them. After 2 weeks at the same load you are ready to progress; after 4 weeks the lift counts as stalled. With fat loss or maintenance as your goal the figure is called Loads held: a level that stays the same counts in full, and only a level lower than the one before brings it down. Log each set in the Progress tab; the number of sets comes from the Programs tab.', 'Πρόοδος φορτίου (ο δείκτης «Πρόοδος φορτίου» παραπάνω): το μισό είναι πόσες ασκήσεις έχουν καταγεγραμμένα σετ και το άλλο μισό αν συνεχίζεις να τα ανεβάζεις. Μετά από 2 εβδομάδες με το ίδιο φορτίο είσαι έτοιμος να ανέβεις· μετά από 4 εβδομάδες η άσκηση θεωρείται κολλημένη. Με στόχο απώλεια λίπους ή διατήρηση ο δείκτης λέγεται «Διατήρηση φορτίων»: ένα επίπεδο που μένει ίδιο μετράει πλήρως και τον κατεβάζει μόνο ένα επίπεδο χαμηλότερο από το προηγούμενο. Κατάγραψε κάθε σετ στην καρτέλα Πρόοδος· ο αριθμός των σετ έρχεται από την καρτέλα Προγράμματα.')}</li>
+        <li>${T('Overall score = three factors. Training 60%: 75% the muscles + 15% balance (push/pull, quads/hamstrings, upper/lower body) + 10% workouts a week and bone loading for your goal. Progressive overload 20% (Progress tab). Body results 20% (Body tab). A factor without data (no measurements 2+ weeks apart yet, or the last one older than 8 weeks) is left out and the others share its weight. The split is a practical rule: research supports each part (weekly sets and frequency, progressive overload, the pace of weight change) but gives no weights for combining them, so the training itself, with the strongest evidence, counts most.', 'Συνολικός βαθμός = τρεις παράγοντες. Προπόνηση 60%: 75% οι μύες + 15% ισορροπία (ώθηση/έλξη, τετρακέφαλοι/οπίσθιοι, άνω/κάτω σώμα) + 10% προπονήσεις την εβδομάδα και φόρτιση οστών για τον στόχο σου. Πρόοδος φορτίου 20% (καρτέλα Πρόοδος). Αποτελέσματα σώματος 20% (καρτέλα Σώμα). Ένας παράγοντας χωρίς στοιχεία (χωρίς ακόμα μετρήσεις με απόσταση 2+ εβδομάδων, ή με την τελευταία πάνω από 8 εβδομάδες πριν) μένει έξω και οι άλλοι μοιράζονται το βάρος του. Η κατανομή είναι πρακτικός κανόνας: η έρευνα στηρίζει κάθε μέρος (εβδομαδιαία σετ και συχνότητα, προοδευτική επιβάρυνση, ρυθμός αλλαγής βάρους) αλλά δεν δίνει βάρη για να συνδυαστούν, οπότε μετράει περισσότερο η ίδια η προπόνηση, που έχει την ισχυρότερη τεκμηρίωση.')}</li>
+        <li>${T('Body results: how your measurements moved over the last 8 weeks (at least 2 measurements, 2+ weeks apart), judged for your goal. The pace of your weight counts most (fat loss 0.5–1% a week; muscle gain 0.1–0.5% a week, or 0 to −0.5% while losing fat when your target weight is lower; maintenance about stable), then your waist (it shows belly fat and shrinks with exercise even without weight loss), then body fat, muscle and muscle measurements, which count less because a home scale can be off by about 2 points on each change. A change smaller than the measuring error counts as stable.', 'Αποτελέσματα σώματος: πώς άλλαξαν οι μετρήσεις σου τις τελευταίες 8 εβδομάδες (τουλάχιστον 2 μετρήσεις, με απόσταση 2+ εβδομάδων), για τον στόχο σου. Μετράει περισσότερο ο ρυθμός του βάρους (απώλεια λίπους 0,5–1% την εβδομάδα· μυϊκή ανάπτυξη 0,1–0,5% την εβδομάδα, ή 0 έως −0,5% με ταυτόχρονη απώλεια λίπους όταν το βάρος-στόχος είναι χαμηλότερο· διατήρηση περίπου σταθερό), μετά η μέση (δείχνει το κοιλιακό λίπος και μικραίνει με την άσκηση ακόμα και χωρίς απώλεια βάρους), και μετά το λίπος, οι μύες και οι περιφέρειες των μυών, που μετράνε λιγότερο γιατί μια οικιακή ζυγαριά μπορεί να πέφτει έξω περίπου 2 μονάδες σε κάθε αλλαγή. Μια αλλαγή μικρότερη από το σφάλμα της μέτρησης μετράει ως σταθερή.')}</li>
+        <li>${T('Bones: fat, muscle and bone add up to 100% of your body (Body tab), and the bone figure of a home scale is an estimate, not a measurement of bone density. The review checks what does protect bone: how many sessions a week include heavy lifts for the legs, hips and back (bone guidelines ask for 2–3). It counts in the Training factor, with your workouts a week for your goal, and the suggestions add bone advice for your goal.', 'Οστά: λίπος, μύες και οστά κάνουν το 100% του σώματος (καρτέλα Σώμα), και το νούμερο των οστών σε μια οικιακή ζυγαριά είναι εκτίμηση, όχι μέτρηση οστικής πυκνότητας. Η αξιολόγηση ελέγχει αυτό που πράγματι προστατεύει τα οστά: πόσες προπονήσεις την εβδομάδα έχουν βαριές ασκήσεις για πόδια, ισχίο και πλάτη (οι οδηγίες για τα οστά ζητούν 2–3). Μετράει στον παράγοντα Προπόνηση, μαζί με τις προπονήσεις την εβδομάδα για τον στόχο σου, και οι προτάσεις προσθέτουν συμβουλές για τα οστά ανάλογα με τον στόχο σου.')}</li>
+        <li>${T('Progressive overload (factor, 20%): it judges only your loads. Half is how many of your exercises have logged sets, the other half is whether you keep raising them. After 2 weeks at the same load you are ready to progress; after 4 weeks the lift counts as stalled. With fat loss or maintenance as your goal the figure is called Loads held: a level that stays the same counts in full, and only a level lower than the one before brings it down. Breaks are scored in the Calendar, not here: days of a break (8+ days without a session) do not count toward the 2 and 4 weeks, and for 6 weeks after a break of more than 4 weeks a level below the one before it shows as Rebuilding and counts 70%. Log each set in the Progress tab; the number of sets comes from the Programs tab.', 'Πρόοδος φορτίου (παράγοντας, 20%): κρίνει μόνο τα φορτία σου. Το μισό είναι πόσες ασκήσεις έχουν καταγεγραμμένα σετ και το άλλο μισό αν συνεχίζεις να τα ανεβάζεις. Μετά από 2 εβδομάδες με το ίδιο φορτίο είσαι έτοιμος να ανέβεις· μετά από 4 εβδομάδες η άσκηση θεωρείται κολλημένη. Με στόχο απώλεια λίπους ή διατήρηση ο δείκτης λέγεται «Διατήρηση φορτίων»: ένα επίπεδο που μένει ίδιο μετράει πλήρως και τον κατεβάζει μόνο ένα επίπεδο χαμηλότερο από το προηγούμενο. Τα διαλείμματα βαθμολογούνται στο Ημερολόγιο, όχι εδώ: οι μέρες ενός διαλείμματος (8+ μέρες χωρίς προπόνηση) δεν μετράνε στις 2 και 4 εβδομάδες, και για 6 εβδομάδες μετά από διάλειμμα πάνω από 4 εβδομάδων ένα επίπεδο κάτω από το προηγούμενο φαίνεται ως «Ξαναχτίζεται» και μετράει 70%. Κατάγραψε κάθε σετ στην καρτέλα Πρόοδος· ο αριθμός των σετ έρχεται από την καρτέλα Προγράμματα.')}</li>
       </ul>
     </details>`;
   if (window.__mxProg && rv.tab === 'progress') window.__mxProg.mountTab(art.querySelector('#rvProg'), progs);

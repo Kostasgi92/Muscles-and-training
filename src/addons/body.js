@@ -297,13 +297,14 @@
     return out;
   }
 
-  // ------------------------------------------------------------ fit of the training plan to body & goals (0–10)
-  // ctx (από review.js): {sessions, volume, overload, maxSession, groups: [{id, score}], bone: {sessions, target}}
-  // Ο όγκος και η πρόοδος φορτίου έρχονται ήδη μετρημένα με τους κανόνες του στόχου (review.js, progress.js).
+  // ------------------------------------------------------------ η προπόνηση για τον στόχο (0–10)
+  // ctx (από review.js): {sessions, maxSession, groups: [{id, score}], bone: {sessions, target}}
+  // Μέρος του παράγοντα «Προπόνηση» (10%): προπονήσεις την εβδομάδα για τον στόχο, φόρτιση οστών, μεγάλες μυϊκές ομάδες
+  // στην απώλεια λίπους, πολύ μεγάλες προπονήσεις μετά τα 45. Όγκος και φορτία κρίνονται αλλού (μύες, Πρόοδος).
   function fit(ctx) {
+    if (!ctx || !ctx.sessions) return null;
     const mt = metrics(ctx.sessions);
     const gi = goalInfo(mt);
-    if (!gi.engaged || !ctx.sessions) return null;
     const t = gi.type, gt = goalType();
     // S μπορεί να είναι μέσος όρος εβδομάδων (Ημερολόγιο, π.χ. 3,3): ενδιάμεσες τιμές βαθμολογούνται αναλογικά
     const S = ctx.sessions;
@@ -324,24 +325,15 @@
     }
     if (S < 1) sessWhy = T('less than one a week on average: even keeping muscle takes about one', 'λιγότερες από μία την εβδομάδα κατά μέσο όρο: ακόμα και η διατήρηση των μυών θέλει περίπου μία');
     reasons.push([sess, T(`${nf(S)} ${S === 1 ? 'workout' : 'workouts'} a week`, `${nf(S)} ${S === 1 ? 'προπόνηση' : 'προπονήσεις'} την εβδομάδα`), sessWhy]);
-    const vol = ctx.volume;
-    const nSets = Math.round(10 * gt.sets);
-    reasons.push([vol, T('Weekly volume', 'Εβδομαδιαίος όγκος'), t === 'cut' ? T('keep the 10+ hard sets per muscle of a growth plan: in diet studies that kept them, little or no muscle was lost', 'κράτα τα 10+ σκληρά σετ ανά μυ ενός προγράμματος ανάπτυξης: στις μελέτες με δίαιτα που τα κράτησαν χάθηκαν ελάχιστοι ή καθόλου μύες')
-      : t === 'maintain' ? T(`about ${nSets} hard sets per big muscle are enough to keep it`, `περίπου ${nSets} σκληρά σετ ανά μεγάλο μυ αρκούν για να τον κρατήσεις`)
-        : T('growth needs 10+ hard sets per muscle', 'η ανάπτυξη θέλει 10+ σκληρά σετ ανά μυ')]);
-    const ov = ctx.overload == null ? 5 : ctx.overload;
-    reasons.push([ov, gt.hold ? T('Loads held', 'Διατήρηση φορτίων') : T('Progressive overload', 'Πρόοδος φορτίου'), t === 'cut' ? T('holding your loads is what protects muscle in a deficit', 'η διατήρηση των φορτίων προστατεύει τους μύες στο έλλειμμα')
-      : t === 'maintain' ? T('holding your loads is what keeps muscle on less training', 'η διατήρηση των φορτίων κρατά τους μύες με λιγότερη προπόνηση')
-        : T('more load over time is what drives growth', 'η αύξηση φορτίου με τον καιρό φέρνει την ανάπτυξη')]);
-    let align;
+    const parts = [[sess, t === 'cut' ? 0.5 : 0.7]];
     if (t === 'cut') {
       const legs = (ctx.groups || []).filter((g) => g.id === 'legs' || g.id === 'hips' || g.id === 'back');
-      const big = legs.length ? legs.reduce((a, g) => a + g.score, 0) / legs.length : vol;
+      const big = legs.length ? legs.reduce((a, g) => a + g.score, 0) / legs.length : 5;
       reasons.push([big, T('Big muscle groups (legs, back)', 'Μεγάλες μυϊκές ομάδες (πόδια, πλάτη)'), T('they burn the most energy', 'καίνε την περισσότερη ενέργεια')]);
-      align = 0.3 * sess + 0.3 * vol + 0.2 * ov + 0.2 * big;
-    } else align = 0.35 * sess + 0.4 * vol + 0.25 * ov;
+      parts.push([big, 0.25]);
+    }
     // Οστά: πόσες προπονήσεις την εβδομάδα φορτώνουν ισχίο και σπονδυλική στήλη με βαριές ασκήσεις. Η θέση του ACSM για
-    // την υγεία των οστών (2004) ζητά ασκήσεις με αντίσταση 2–3 φορές την εβδομάδα· μετράει 10% στο ταίριασμα.
+    // την υγεία των οστών (2004) ζητά ασκήσεις με αντίσταση 2–3 φορές την εβδομάδα.
     if (ctx.bone) {
       const bs = ctx.bone.sessions, need = ctx.bone.target;
       const bScore = bs >= need ? 10 : bs >= 1 ? 6 + (4 * (bs - 1)) / (need - 1) : 2 + 4 * bs;
@@ -350,26 +342,107 @@
         : bs === 1 ? T('only 1 session a week loads your hips and spine with heavy lifts; bone guidelines ask for 2–3', 'μόνο 1 προπόνηση την εβδομάδα φορτώνει ισχίο και σπονδυλική στήλη με βαριές ασκήσεις· οι οδηγίες για τα οστά ζητούν 2–3')
         : bs > 0 ? T(`only ${nf(bs)} sessions a week on average load your hips and spine with heavy lifts; bone guidelines ask for 2–3`, `μόνο ${nf(bs)} προπονήσεις την εβδομάδα κατά μέσο όρο φορτώνουν ισχίο και σπονδυλική στήλη με βαριές ασκήσεις· οι οδηγίες για τα οστά ζητούν 2–3`)
           : T('no session has heavy leg, hip or standing lifts; bone guidelines ask for 2–3 a week', 'καμία προπόνηση δεν έχει βαριές ασκήσεις ποδιών, ισχίου ή όρθιες· οι οδηγίες για τα οστά ζητούν 2–3 την εβδομάδα')]);
-      align = 0.9 * align + 0.1 * bScore;
+      parts.push([bScore, t === 'cut' ? 0.25 : 0.3]);
     }
-    let ageAdj = 0;
-    if (mt.age >= 45 && ctx.maxSession > 25) { ageAdj = -0.8; reasons.push([5, T(`Long sessions at ${mt.age}`, `Μεγάλες προπονήσεις στα ${mt.age}`), T('over 25 hard sets in one session makes recovery harder', 'πάνω από 25 σκληρά σετ σε μία προπόνηση δυσκολεύουν την αποκατάσταση')]); }
-    // πορεία του βάρους σε σχέση με τον στόχο (από τις μετρήσεις)
-    let trend = null;
-    const rw = rate('w'), rf = rate('fat');
-    const w = mt.W ? mt.W.v : null;
-    if (rw && w) {
-      const pct = (100 * rw.perWeek) / w;
-      const fatUp = rf && rf.perWeek > 0.12;
-      if (t === 'cut') trend = pct <= -0.5 && pct >= -1 ? 10 : (pct < -0.25 && pct > -0.5) || (pct < -1 && pct >= -1.5) ? 7.5 : pct < -1.5 ? 5 : pct <= 0 ? 5 : 2;
-      else if (t === 'maintain') trend = Math.abs(pct) <= 0.25 ? 10 : 6;
-      else if (gi.mode === 'lean') trend = pct <= 0.1 && pct >= -0.5 ? 10 : pct < -0.5 && pct >= -0.75 ? 7.5 : pct < -0.75 ? 5 : pct <= 0.4 ? 6 : 4;
-      else if (gi.mode === 'steady') trend = Math.abs(pct) <= 0.25 ? (fatUp ? 7.5 : 10) : Math.abs(pct) <= 0.5 ? 7.5 : 5;
-      else trend = pct >= 0.1 && pct <= 0.5 ? (fatUp ? 7.5 : 10) : pct > 0.5 && pct <= 0.8 ? 6.5 : pct > 0.8 ? 4 : pct > -0.1 ? 6 : 2;
-      reasons.push([trend, T(`Weight ${sgn(pct, 2)}% a week`, `Βάρος ${sgn(pct, 2)}% την εβδομάδα`), trendText(t, pct, gi.mode)]);
+    let score = parts.reduce((a, [v, w]) => a + v * w, 0) / parts.reduce((a, [, w]) => a + w, 0);
+    if (mt.age >= 45 && ctx.maxSession > 25) { score -= 0.8; reasons.push([5, T(`Long sessions at ${mt.age}`, `Μεγάλες προπονήσεις στα ${mt.age}`), T('over 25 hard sets in one session makes recovery harder', 'πάνω από 25 σκληρά σετ σε μία προπόνηση δυσκολεύουν την αποκατάσταση')]); }
+    return { score: clamp(score, 0, 10), type: t, chosen: gi.chosen, mode: gi.mode || null, reasons, mt, gi };
+  }
+
+  // ------------------------------------------------------------ αποτελέσματα σώματος (0–10)
+  // Οι μετρήσεις της καρτέλας Σώμα δείχνουν αν η προπόνηση και η διατροφή φέρνουν αποτέλεσμα για τον στόχο. Κάθε
+  // μέγεθος κρίνεται από την πορεία των τελευταίων 8 εβδομάδων (τουλάχιστον 2 μετρήσεις με 2+ εβδομάδες απόσταση):
+  //  βάρος ×3 (ρυθμός ανά εβδομάδα: Helms 2014, Iraki 2019) · μέση/κοιλιά ×2 (η μέση δείχνει το κοιλιακό λίπος και
+  //  μικραίνει με άσκηση ακόμα και χωρίς απώλεια βάρους: Ross 2020) · λίπος % ×1 και μύες ×1 (ζυγαριά: καλή επαναληψιμότητα
+  //  αλλά σφάλμα ~2 μονάδων στις αλλαγές, Siedler 2023, άρα μικρό βάρος και ανοχή) · περιφέρειες μυών ×1 (πρακτικός κανόνας).
+  // Μια αλλαγή μέσα στο σφάλμα της μέτρησης μετράει ως «σταθερό». Μετρήσεις παλιότερες από 8 εβδομάδες δεν μετράνε.
+  const RES = { window: 56, min: 14, stale: 56 };
+  function trendOf(pts) {
+    if (pts.length < 2) return null;
+    const end = pts[pts.length - 1].date;
+    let use = pts.filter((p) => days(p.date, end) <= RES.window);
+    if (use.length < 2) use = pts.slice(-2);
+    const span = days(use[0].date, end);
+    if (span < RES.min || span > 2 * RES.window) return null;
+    const xs = use.map((p) => days(use[0].date, p.date) / 7), ys = use.map((p) => p.v);
+    const mx = xs.reduce((a, b) => a + b, 0) / xs.length, my = ys.reduce((a, b) => a + b, 0) / ys.length;
+    let sxy = 0, sxx = 0;
+    xs.forEach((x, i) => { sxy += (x - mx) * (ys[i] - my); sxx += (x - mx) ** 2; });
+    if (!sxx) return null;
+    const perWeek = sxy / sxx, weeks = span / 7;
+    return { from: use[0], to: use[use.length - 1], weeks, perWeek, delta: perWeek * weeks, n: use.length };
+  }
+  const dir = (d, tol) => (d <= -tol ? 'down' : d >= tol ? 'up' : 'flat');
+  function results() {
+    const all = sorted();
+    if (all.length < 2) return null;
+    const last = all[all.length - 1].date;
+    const stale = days(last, today()) > RES.stale;
+    const gt = goalType(), t = gt.type;
+    const mt = metrics(0);
+    const gi = goalInfo(mt);
+    const mode = t === 'bulk' ? gi.mode : null;
+    const items = [];
+    const add = (key, name, w, tr, unit, sc, why) => items.push({ key, name, w, score: sc, why, unit, from: tr.from, to: tr.to, delta: tr.delta, perWeek: tr.perWeek, weeks: tr.weeks });
+    const sg = (x, d = 1) => sgn(x, d);
+    // βάρος: ρυθμός ανά εβδομάδα ως % του βάρους
+    const tw = trendOf(series('w'));
+    if (tw) {
+      const pct = (100 * tw.perWeek) / tw.to.v;
+      const fatUp = (() => { const tf = trendOf(series('fat')); return !!(tf && tf.perWeek > 0.12); })();
+      const sc = t === 'cut' ? (pct <= -0.5 && pct >= -1 ? 10 : (pct < -0.25 && pct > -0.5) || (pct < -1 && pct >= -1.5) ? 7.5 : pct < -1.5 ? 5 : pct <= 0 ? 5 : 2)
+        : t === 'maintain' ? (Math.abs(pct) <= 0.25 ? 10 : Math.abs(pct) <= 0.5 ? 7 : 5)
+          : mode === 'lean' ? (pct <= 0.1 && pct >= -0.5 ? 10 : pct < -0.5 && pct >= -0.75 ? 7.5 : pct < -0.75 ? 5 : pct <= 0.4 ? 6 : 4)
+            : mode === 'steady' ? (Math.abs(pct) <= 0.25 ? (fatUp ? 7.5 : 10) : Math.abs(pct) <= 0.5 ? 7.5 : 5)
+              : (pct >= 0.1 && pct <= 0.5 ? (fatUp ? 7.5 : 10) : pct > 0.5 && pct <= 0.8 ? 6.5 : pct > 0.8 ? 4 : pct > -0.1 ? 6 : 2);
+      add('w', T('Weight', 'Βάρος'), 3, tw, 'kg', sc, T(`${sg(pct, 2)}% a week: `, `${sg(pct, 2)}% την εβδομάδα: `) + trendText(t, pct, mode));
     }
-    const score = clamp((trend == null ? align : 0.65 * align + 0.35 * trend) + ageAdj, 0, 10);
-    return { score, type: t, chosen: gi.chosen, mode: gi.mode || null, reasons, mt, gi };
+    // μέση (ή κοιλιά): ανοχή 1 cm (μεζούρα)
+    const wk = trendOf(series('waist')) ? 'waist' : trendOf(series('tummy')) ? 'tummy' : null;
+    if (wk) {
+      const tr = trendOf(series(wk));
+      const d = dir(tr.delta, 1);
+      const sc = t === 'cut' || mode === 'lean' ? (d === 'down' ? 10 : d === 'flat' ? (t === 'cut' ? 6 : 8) : 2)
+        : mode === 'surplus' ? (d !== 'up' ? 10 : tr.perWeek <= 0.25 ? 7 : 4)
+          : (d !== 'up' ? 10 : 5);
+      const why = d === 'down' ? (t === 'cut' || mode === 'lean' ? T('going down: belly fat is coming off', 'κατεβαίνει: φεύγει κοιλιακό λίπος') : T('going down: less belly fat', 'κατεβαίνει: λιγότερο κοιλιακό λίπος'))
+        : d === 'flat' ? (t === 'cut' || mode === 'lean' ? T('not going down yet', 'δεν κατεβαίνει ακόμα') : T('stable', 'σταθερή'))
+          : mode === 'surplus' && sc >= 7 ? T('rising slowly, expected with a small surplus', 'ανεβαίνει αργά, αναμενόμενο με μικρό πλεόνασμα') : T('rising: more belly fat', 'ανεβαίνει: περισσότερο κοιλιακό λίπος');
+      add(wk, wk === 'waist' ? T('Waist', 'Μέση') : T('Tummy', 'Κοιλιά'), 2, tr, 'cm', sc, why);
+    }
+    // λίπος %: ανοχή 1,5 μονάδα (σφάλμα της ζυγαριάς στις αλλαγές)
+    const tf = trendOf(series('fat'));
+    if (tf) {
+      const d = dir(tf.delta, 1.5);
+      const sc = t === 'cut' || mode === 'lean' ? (d === 'down' ? 10 : d === 'flat' ? 6 : 2)
+        : mode === 'surplus' ? (d !== 'up' ? 10 : tf.perWeek <= 0.15 ? 7 : 4)
+          : (d !== 'up' ? 10 : 5);
+      const why = d === 'down' ? T('going down', 'κατεβαίνει') : d === 'flat' ? T('about the same (within the scale’s error)', 'περίπου ίδιο (μέσα στο σφάλμα της ζυγαριάς)') : T('rising', 'ανεβαίνει');
+      add('fat', T('Body fat', 'Λίπος'), 1, tf, '%', sc, why);
+    }
+    // μύες σε κιλά (βάρος × ποσοστό): ανοχή 1,5% των κιλών
+    const tm = trendOf(all.filter((e) => e.w && e.mus).map((e) => ({ date: e.date, v: (e.w * e.mus) / 100 })));
+    if (tm) {
+      const d = dir(tm.delta, Math.max(0.4, 0.015 * tm.to.v));
+      const sc = t === 'bulk' ? (d === 'up' ? 10 : d === 'flat' ? 6 : 3) : (d !== 'down' ? 10 : t === 'cut' ? 4 : 5);
+      const why = d === 'up' ? T('going up', 'ανεβαίνουν') : d === 'flat' ? (t === 'bulk' ? T('not going up yet (within the scale’s error)', 'δεν ανεβαίνουν ακόμα (μέσα στο σφάλμα της ζυγαριάς)') : T('holding', 'κρατιούνται')) : T('going down: you may be losing muscle', 'κατεβαίνουν: ίσως χάνεις μύες');
+      add('mus', T('Muscle', 'Μύες'), 1, tm, 'kg', sc, why);
+    }
+    // περιφέρειες μυών (χωρίς γοφούς, που δείχνουν κυρίως λίπος): μέση αλλαγή, ανοχή 0,5 cm
+    const circ = ['arm', 'chest', 'shoulders', 'thigh', 'calf', 'forearm'].map((k) => ({ k, tr: trendOf(series(k)) })).filter((x) => x.tr);
+    if (circ.length) {
+      const avgD = circ.reduce((a, x) => a + x.tr.delta, 0) / circ.length;
+      const d = dir(avgD, 0.5);
+      const sc = t === 'bulk' ? (mode === 'lean' ? (d === 'down' ? 6 : d === 'flat' ? 9 : 10) : (d === 'up' ? 10 : d === 'flat' ? 6 : 3)) : (d === 'down' ? 6 : 10);
+      const names = circ.map((x) => `${MEAS.find((m) => m[0] === x.k)[1].toLowerCase()} ${sg(x.tr.delta)}`).join(', ');
+      const why = (d === 'up' ? T('growing', 'μεγαλώνουν') : d === 'flat' ? T('about the same', 'περίπου ίδιες') : (t === 'cut' || mode === 'lean' ? T('smaller, partly from the fat you lose', 'μικραίνουν, εν μέρει από το λίπος που χάνεις') : T('smaller', 'μικραίνουν'))) + ` (${names} cm)`;
+      const tr0 = circ[0].tr;
+      items.push({ key: 'circ', name: T('Muscle measurements', 'Περιφέρειες μυών'), w: 1, score: sc, why, unit: 'cm', delta: avgD, perWeek: avgD / tr0.weeks, weeks: tr0.weeks, from: tr0.from, to: tr0.to });
+    }
+    if (!items.length) return null;
+    const score = items.reduce((a, x) => a + x.w * x.score, 0) / items.reduce((a, x) => a + x.w, 0);
+    const weeks = Math.max(...items.map((x) => x.weeks));
+    return { score: stale ? null : score, calc: score, stale, last, weeks, items, type: t, mode };
   }
   function trendText(t, pct, mode) {
     if (t === 'cut') return pct > 0 ? T('moving away from the goal: check calories', 'απομακρύνεσαι από τον στόχο: έλεγξε τις θερμίδες') : pct < -1 ? T('faster than 1% a week risks muscle loss', 'πιο γρήγορα από 1% την εβδομάδα κινδυνεύεις να χάσεις μύες') : pct > -0.5 ? T('slower than the ideal 0.5–1% a week', 'πιο αργά από το ιδανικό 0,5–1% την εβδομάδα') : T('ideal pace (0.5–1% a week)', 'ιδανικός ρυθμός (0,5–1% την εβδομάδα)');
@@ -421,6 +494,34 @@
       const off = t === 'cut' ? (pct > -0.25 || pct < -1.2) : t === 'maintain' ? Math.abs(pct) > 0.4 : mode === 'lean' ? (pct > 0.15 || pct < -0.75) : mode === 'steady' ? Math.abs(pct) > 0.4 : (pct < 0.05 || pct > 0.6);
       if (off) out.push({ kind: 'body', title: T(`Weight ${sgn(rw.perWeek, 2)} kg a week`, `Βάρος ${sgn(rw.perWeek, 2)} kg την εβδομάδα`), text: trendText(t, pct, mode).replace(/^./, (c) => c.toUpperCase()) + '.', actions: [] });
     }
+    // αποτελέσματα σώματος: μετρήσεις που λείπουν/παλιές, ή μεγέθη που δεν πάνε όπως θέλει ο στόχος
+    const res = results();
+    const toBody = [{ type: 'tab', id: 'body' }];
+    if (!res) {
+      out.push({ kind: 'body', title: T('Body results: measure every 2–4 weeks', 'Αποτελέσματα σώματος: μετρήσου κάθε 2–4 εβδομάδες'), text: T('Weigh yourself and measure your waist every 2–4 weeks, in the morning before eating. Once you have 2 measurements at least 2 weeks apart, the review checks whether your body is changing the way your goal needs; that is 20% of the overall score.', 'Ζυγίσου και μέτρα τη μέση σου κάθε 2–4 εβδομάδες, το πρωί πριν φας. Μόλις έχεις 2 μετρήσεις με απόσταση τουλάχιστον 2 εβδομάδων, η αξιολόγηση ελέγχει αν το σώμα σου αλλάζει όπως θέλει ο στόχος σου· αυτό είναι το 20% του συνολικού βαθμού.'), actions: toBody });
+    } else if (res.stale) {
+      const wks = Math.round(days(res.last, today()) / 7);
+      out.push({ kind: 'body', title: T(`Body results: your last measurement is ${wks} weeks old`, `Αποτελέσματα σώματος: η τελευταία μέτρηση είναι πριν από ${wks} εβδομάδες`), text: T('Measurements older than 8 weeks no longer show whether you are still progressing, so they are left out of the score. Weigh yourself and measure your waist again.', 'Μετρήσεις παλιότερες από 8 εβδομάδες δεν δείχνουν πια αν συνεχίζεις να προοδεύεις, οπότε μένουν έξω από τον βαθμό. Ζυγίσου και μέτρα ξανά τη μέση σου.'), actions: toBody });
+    } else {
+      const off = (k) => res.items.find((x) => x.key === k && x.score < 7);
+      const fw = off('waist') || off('tummy'), ff = off('fat'), fm = off('mus');
+      const wks = Math.max(2, Math.round(res.weeks));
+      if (fw || ff) {
+        const up = (fw && fw.delta > 0) || (ff && ff.delta > 0);
+        const what = [fw ? `${fw.name.toLowerCase()} ${nf(fw.from.v)} → ${nf(fw.to.v)} cm` : null, ff ? T(`body fat ${nf(ff.from.v)} → ${nf(ff.to.v)}%`, `λίπος ${nf(ff.from.v)} → ${nf(ff.to.v)}%`) : null].filter(Boolean).join(', ');
+        out.push({ kind: 'body', title: up ? T(`Body results: fat is going up (${wks} weeks)`, `Αποτελέσματα σώματος: το λίπος ανεβαίνει (${wks} εβδομάδες)`) : T(`Body results: fat is not going down (${wks} weeks)`, `Αποτελέσματα σώματος: το λίπος δεν κατεβαίνει (${wks} εβδομάδες)`),
+          text: what.replace(/^./, (c) => c.toUpperCase()) + '. ' + (t === 'cut' ? T('For fat loss, check the calorie deficit (about 450 kcal below maintenance) and add daily movement; keep lifting so the weight you lose is fat.', 'Για απώλεια λίπους, έλεγξε το θερμιδικό έλλειμμα (περίπου 450 kcal κάτω από τη συντήρηση) και πρόσθεσε καθημερινή κίνηση· συνέχισε τα βάρη ώστε να χάνεις λίπος.')
+            : mode === 'lean' ? T('To build muscle while losing fat, eat around maintenance or up to about 250 kcal below it, with plenty of protein.', 'Για μύες με ταυτόχρονη απώλεια λίπους, τρώγε γύρω στη συντήρηση ή έως περίπου 250 kcal κάτω, με αρκετή πρωτεΐνη.')
+              : mode === 'surplus' ? T('Much of the gain may be fat: keep the surplus small (about 250 kcal) so you gain 0.25–0.5% of your weight a week.', 'Μεγάλο μέρος της αύξησης μπορεί να είναι λίπος: κράτα μικρό το πλεόνασμα (περίπου 250 kcal) ώστε να παίρνεις 0,25–0,5% του βάρους την εβδομάδα.')
+                : T('Eat a little less (about 200–300 kcal a day) and move more every day.', 'Τρώγε λίγο λιγότερο (περίπου 200–300 kcal την ημέρα) και κινήσου περισσότερο κάθε μέρα.')), actions: toBody });
+      }
+      if (fm) out.push({ kind: 'body', title: fm.delta < 0 ? T(`Body results: muscle is going down (${wks} weeks)`, `Αποτελέσματα σώματος: οι μύες κατεβαίνουν (${wks} εβδομάδες)`) : T(`Body results: muscle is not going up yet (${wks} weeks)`, `Αποτελέσματα σώματος: οι μύες δεν ανεβαίνουν ακόμα (${wks} εβδομάδες)`),
+        text: T(`Muscle ${nf(fm.from.v)} → ${nf(fm.to.v)} kg on your scale. `, `Μύες ${nf(fm.from.v)} → ${nf(fm.to.v)} kg στη ζυγαριά. `)
+          + (t === 'cut' ? T('While you diet: a smaller deficit, protein around 2–2.4 g per kg a day, and the same sets and loads protect muscle.', 'Όσο κάνεις δίαιτα: μικρότερο έλλειμμα, πρωτεΐνη γύρω στα 2–2,4 g ανά κιλό την ημέρα και τα ίδια σετ και φορτία προστατεύουν τους μύες.')
+            : t === 'maintain' ? T('Keep the loads the same, eat at maintenance with enough protein (about 1.6 g per kg a day), and check that you still train each muscle every week.', 'Κράτα τα φορτία ίδια, τρώγε στη συντήρηση με αρκετή πρωτεΐνη (περίπου 1,6 g ανά κιλό την ημέρα) και έλεγξε ότι δουλεύεις κάθε μυ κάθε εβδομάδα.')
+              : T('Check that your loads keep going up (Progress tab), eat enough protein (1.6–2.2 g per kg a day) and enough calories, and sleep 7–9 hours.', 'Έλεγξε ότι τα φορτία ανεβαίνουν (καρτέλα Πρόοδος), τρώγε αρκετή πρωτεΐνη (1,6–2,2 g ανά κιλό την ημέρα) και αρκετές θερμίδες και κοιμήσου 7–9 ώρες.'))
+          + T(' A home scale’s muscle figure is rough: trust the trend of several measurements.', ' Το νούμερο των μυών της ζυγαριάς είναι κατά προσέγγιση: εμπιστέψου την πορεία πολλών μετρήσεων.'), actions: toBody });
+    }
     if (mt.whtrCat && mt.whtrCat[0] !== 'ok') out.push({ kind: 'body', title: T(`Waist-to-height ${nf(mt.whtr, 2)}`, `Μέση προς ύψος ${nf(mt.whtr, 2)}`), text: T('Above 0.5 means more belly fat and a higher health risk. ', 'Πάνω από 0,5 σημαίνει περισσότερο κοιλιακό λίπος και αυξημένο κίνδυνο για την υγεία. ')
       + (t === 'cut' ? T('Your goal already brings it down: stay in your calorie deficit and move more every day.', 'Ο στόχος σου ήδη το κατεβάζει: μείνε στο θερμιδικό σου έλλειμμα και κινήσου περισσότερο κάθε μέρα.')
         : mode === 'lean' ? T('Your plan already brings it down: keep the calorie deficit mild and move more every day.', 'Το πλάνο σου ήδη το κατεβάζει: κράτα μικρό το θερμιδικό έλλειμμα και κινήσου περισσότερο κάθε μέρα.')
@@ -461,7 +562,12 @@
       if (f.gi.modeWhy) l.push(f.gi.modeWhy);
       if (f.gi.clash) l.push(f.gi.clash);
       if (f.gi.boneNote) l.push(f.gi.boneNote);
-      l.push(T(`Fit of the plan to the goal: ${nf(f.score)}/10`, `Ταίριασμα του προγράμματος με τον στόχο: ${nf(f.score)}/10`));
+      l.push(T(`Training for the goal (workouts a week, bone loading): ${nf(f.score)}/10`, `Προπόνηση για τον στόχο (προπονήσεις την εβδομάδα, φόρτιση οστών): ${nf(f.score)}/10`));
+    }
+    const res = results();
+    if (res) {
+      l.push(T(`Body results over the last ${nf(res.weeks)} weeks: ${nf(res.calc)}/10${res.stale ? ' (last measurement older than 8 weeks, not counted)' : ''}.`, `Αποτελέσματα σώματος τις τελευταίες ${nf(res.weeks)} εβδομάδες: ${nf(res.calc)}/10${res.stale ? ' (τελευταία μέτρηση πάνω από 8 εβδομάδες πριν, δεν μετράει)' : ''}.`));
+      res.items.forEach((x) => l.push(`- ${x.name}: ${x.key === 'circ' ? '' : `${nf(x.from.v)} → ${nf(x.to.v)} ${x.unit}, `}${x.why} (${nf(x.score)}/10)`));
     }
     return l;
   }
@@ -516,6 +622,26 @@
   // πρόχειρα που επιβιώνουν από τα re-render της αξιολόγησης
   const draft = { profile: null, entry: null, goals: null, msg: '', gmsg: '', pmsg: '', tmsg: '', showMeas: false };
   const blankEntry = () => ({ date: today(), w: '', fat: '', mus: '', bone: '', m: {} });
+
+  // πλαίσιο «Αποτελέσματα σώματος» (καρτέλες Σώμα και Στόχοι)
+  function resultsBox() {
+    const r = results();
+    const box = h('div', { class: 'bd-box' });
+    if (!r) {
+      box.appendChild(h('h3', { class: 'bd-h', text: T('Body results', 'Αποτελέσματα σώματος') }));
+      box.appendChild(h('p', { class: 'bd-hint bd-lead', text: T('Needs 2 measurements at least 2 weeks apart (weight, waist, body fat, muscle or a muscle measurement). Then the review checks whether your body is changing the way your goal needs: 20% of the overall score.', 'Χρειάζονται 2 μετρήσεις με απόσταση τουλάχιστον 2 εβδομάδων (βάρος, μέση, λίπος, μύες ή περιφέρεια μυός). Τότε η αξιολόγηση ελέγχει αν το σώμα σου αλλάζει όπως θέλει ο στόχος σου: 20% του συνολικού βαθμού.') }));
+      return box;
+    }
+    const wks = Math.max(2, Math.round(r.weeks));
+    const goal = TYPE[r.type][0].toLowerCase() + (r.mode === 'lean' ? T(' while losing fat', ' με απώλεια λίπους') : r.mode === 'steady' ? T(' at a stable weight', ' με σταθερό βάρος') : '');
+    box.appendChild(h('h3', { class: 'bd-h', text: T(`Body results: ${nf(r.calc)}/10`, `Αποτελέσματα σώματος: ${nf(r.calc)}/10`) }));
+    box.appendChild(h('p', { class: 'bd-hint bd-lead', text: T(`How your measurements moved over the last ${wks} weeks, judged for your goal (${goal}). This is 20% of the overall score.`, `Πώς άλλαξαν οι μετρήσεις σου τις τελευταίες ${wks} εβδομάδες, για τον στόχο σου (${goal}). Είναι το 20% του συνολικού βαθμού.`) }));
+    if (r.stale) box.appendChild(h('p', { class: 'bd-hint bd-warn', text: T(`Your last measurement is from ${fmtDate(r.last)}, more than 8 weeks ago, so it no longer counts in the score. Measure again to see whether you are still progressing.`, `Η τελευταία σου μέτρηση είναι από ${fmtDate(r.last)}, πάνω από 8 εβδομάδες πριν, οπότε δεν μετράει πια στον βαθμό. Μετρήσου ξανά για να φανεί αν συνεχίζεις να προοδεύεις.`) }));
+    box.appendChild(h('ul', { class: 'bd-reasons' }, r.items.map((x) => h('li', {}, h('b', { class: 'bd-sc', style: `--c:${x.score >= 8 ? '#2fbf71' : x.score >= 6 ? '#e3b23c' : '#e0663a'}`, text: nf(x.score) }),
+      h('span', {}, h('strong', { text: x.name }), ' · ' + (x.key === 'circ' ? '' : `${nf(x.from.v)} → ${nf(x.to.v)} ${x.unit} · `) + x.why)))));
+    box.appendChild(h('p', { class: 'bd-hint', text: T('Weight counts most, then waist; body fat, muscle and muscle measurements count less, because a home scale can be off by about 2 points on each change. A change smaller than the measuring error counts as stable.', 'Μετράει περισσότερο το βάρος και μετά η μέση· το λίπος, οι μύες και οι περιφέρειες μετράνε λιγότερο, γιατί μια οικιακή ζυγαριά μπορεί να πέφτει έξω περίπου 2 μονάδες σε κάθε αλλαγή. Μια αλλαγή μικρότερη από το σφάλμα της μέτρησης μετράει ως σταθερή.') }));
+    return box;
+  }
 
   function mountTab(host, ctx) {
     if (!host) return;
@@ -585,6 +711,7 @@
       if (rows.length) host.appendChild(h('div', { class: 'bd-tablewrap' }, h('table', { class: 'bd-table' },
         h('thead', {}, h('tr', {}, h('th', { text: '' }), h('th', { text: T('Latest', 'Τελευταία') }), h('th', { text: T('vs previous', 'από προηγ.') }), h('th', { text: T('since start', 'από αρχή') }))),
         h('tbody', {}, rows))));
+      host.appendChild(resultsBox());
     }
 
     // --- νέα μέτρηση
@@ -799,10 +926,11 @@
     // --- ταίριασμα προγράμματος
     if (f) {
       const box = h('div', { class: 'bd-box' });
-      box.appendChild(h('h3', { class: 'bd-h', text: T(`Plan fit to your goal: ${nf(f.score)}/10`, `Ταίριασμα προγράμματος με τον στόχο: ${nf(f.score)}/10`) }));
+      box.appendChild(h('h3', { class: 'bd-h', text: T(`Training for your goal: ${nf(f.score)}/10`, `Προπόνηση για τον στόχο: ${nf(f.score)}/10`) }));
       box.appendChild(h('ul', { class: 'bd-reasons' }, f.reasons.map(([s, name, why]) => h('li', {}, h('b', { class: 'bd-sc', style: `--c:${s >= 8 ? '#2fbf71' : s >= 6 ? '#e3b23c' : '#e0663a'}`, text: nf(s) }), h('span', {}, h('strong', { text: name }), ' · ' + why)))));
-      box.appendChild(h('p', { class: 'bd-hint', text: T('This counts for 10% of the overall score. See the Suggestions tab for what to change.', 'Μετράει 10% στον συνολικό βαθμό. Δες τις Προτάσεις για το τι να αλλάξεις.') }));
+      box.appendChild(h('p', { class: 'bd-hint', text: T('Workouts a week and bone loading for your goal: 10% of the Training factor. Sets and times a week per muscle are in the Muscles tab, loads in the Progress tab. See the Suggestions tab for what to change.', 'Προπονήσεις την εβδομάδα και φόρτιση οστών για τον στόχο σου: 10% του παράγοντα Προπόνηση. Τα σετ και οι φορές ανά μυ είναι στην καρτέλα Μύες, τα φορτία στην καρτέλα Πρόοδος. Δες τις Προτάσεις για το τι να αλλάξεις.') }));
       host.appendChild(box);
+      host.appendChild(resultsBox());
     } else if (!ctx.sessions) host.appendChild(h('p', { class: 'bd-hint', text: T('Tick a program for your week to see how well it fits your goal.', 'Τσέκαρε ένα πρόγραμμα για την εβδομάδα σου για να δεις πόσο ταιριάζει με τον στόχο.') }));
     function rerender() { mountGoals(host, ctx, f); }
   }
@@ -885,5 +1013,5 @@ form.bd-grid3>.bd-h{grid-column:1/-1}
   listeners.push(() => { try { window.__mxProgram && window.__mxProgram.onPrograms && window.__mxProgram.onPrograms(); } catch (e) { /* ignore */ } });
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', initCloud); else initCloud();
 
-  window.__mxBody = { metrics, fit, tips, coachLines, sig, goalLabel, goalType, goalInfo: (sessions) => goalInfo(metrics(sessions || 0)), muscleTrend, fmtCm: (v) => nf(v), mountTab, mountGoals, TYPE, onChange: (f) => listeners.push(f), data: () => JSON.parse(JSON.stringify(data)) };
+  window.__mxBody = { metrics, fit, results, tips, coachLines, sig, goalLabel, goalType, goalInfo: (sessions) => goalInfo(metrics(sessions || 0)), muscleTrend, fmtCm: (v) => nf(v), mountTab, mountGoals, TYPE, onChange: (f) => listeners.push(f), data: () => JSON.parse(JSON.stringify(data)) };
 })();

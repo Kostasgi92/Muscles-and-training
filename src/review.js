@@ -149,8 +149,13 @@ const wmean = (rows, key) => {
 };
 
 // programs: [{id, name, perWeek, active, items: [{ex, sets}]}] — ex: id άσκησης (null = δεν αναγνωρίστηκε, δεν μετράει)
-// opts.done = {sessions: [{date, pids}], weeks}: οι προπονήσεις που έγιναν στην πράξη (καρτέλα Ημερολόγιο). Τότε οι ίδιοι
-// κανόνες εφαρμόζονται σε ό,τι έγινε, ως μέσος όρος ανά εβδομάδα: σετ, φορές την εβδομάδα, οστά, προπονήσεις.
+// opts.done = {sessions: [{date, pids}], weeks, blocks: [{start, end, sessions}], deduct}: οι προπονήσεις που έγιναν στην
+// πράξη (καρτέλα Ημερολόγιο), σε ολόκληρες εβδομάδες. Τότε οι ίδιοι κανόνες εφαρμόζονται σε κάθε εβδομάδα χωριστά (σετ και
+// φορές ανά μυ: οι στόχοι είναι εβδομαδιαίοι) και ο βαθμός του μυός είναι ο μέσος όρος των εβδομάδων· οστά και
+// προπονήσεις την εβδομάδα ως μέσος όρος.
+// Συνολικός βαθμός = τρεις παράγοντες: Προπόνηση 60% (σετ και φορές ανά μυ, ισορροπία, προπονήσεις και οστά για τον
+// στόχο), Πρόοδος φορτίου 20% (μόνο η προοδευτική επιβάρυνση, καρτέλα Πρόοδος), Αποτελέσματα σώματος 20% (οι μετρήσεις
+// της καρτέλας Σώμα σε σχέση με τον στόχο). Όποιος παράγοντας δεν έχει στοιχεία μένει έξω και τα βάρη μοιράζονται.
 export function analyze(programs, exById, opts = {}) {
   const hasEx = (p) => p.items.some((it) => exById.has(it.ex) && it.sets > 0);
   const done = opts.done && opts.done.weeks > 0 ? opts.done : null;
@@ -207,6 +212,11 @@ export function analyze(programs, exById, opts = {}) {
   // καρτέλα Πρόοδος (addons/progress.js): πόσο προχωράνε τα φορτία των ασκήσεων κάθε μυός
   const prog = typeof window !== 'undefined' ? window.__mxProg : null;
   const growth = !goal || goal.growth;
+  // εβδομάδες του Ημερολογίου: σε ποια εβδομάδα ανήκει κάθε προπόνηση
+  const blocks = done && Array.isArray(done.blocks) && done.blocks.length ? done.blocks : null;
+  const blockOf = new Map();
+  if (blocks) blocks.forEach((b, i) => b.sessions.forEach((x) => blockOf.set(x.date, i)));
+  const avg = (arr, k) => arr.reduce((a, x) => a + x[k], 0) / arr.length;
   for (const m of muscles) {
     for (const s of sessions) {
       const v = s.sets.get(m.id) ?? 0;
@@ -218,12 +228,41 @@ export function analyze(programs, exById, opts = {}) {
     m.hits = r2(m.hits);
     m.max = maxOf(m);
     m.cap = capOf(m);
-    m.vol = volScore(m.V, m.min, m.max);
-    m.freq = freqScore(m.hits, m.V, fq);
-    m.dist = distScore(m.maxS, m.cap);
-    m.base = muscleScore(m.V, m.hits, m.maxS, m.min, m.max, m.cap, fq);
+    if (blocks) {
+      // κάθε εβδομάδα χωριστά: πιάστηκε ο εβδομαδιαίος στόχος (σετ και φορές); ο βαθμός είναι ο μέσος όρος των εβδομάδων
+      m.weeks = blocks.map((b) => ({ start: b.start, end: b.end, gap: !!b.gap, V: 0, hits: 0, maxS: 0 }));
+      for (const s of sessions) {
+        const i = blockOf.get(s.date);
+        if (i == null) continue;
+        const v = s.sets.get(m.id) ?? 0, w = m.weeks[i];
+        w.V += v;
+        if (v >= RULES.hit) w.hits++;
+        w.maxS = Math.max(w.maxS, v);
+      }
+      for (const w of m.weeks) {
+        w.V = r2(w.V);
+        w.vol = volScore(w.V, m.min, m.max);
+        w.freq = freqScore(w.hits, w.V, fq);
+        w.dist = distScore(w.maxS, m.cap);
+        w.score = muscleScore(w.V, w.hits, w.maxS, m.min, m.max, m.cap, fq);
+        w.met = w.V >= m.min && w.hits >= fq;
+        w.state = w.met ? 'met' : w.V >= m.min / 2 ? 'part' : 'miss';
+      }
+      m.vol = avg(m.weeks, 'vol');
+      m.freq = avg(m.weeks, 'freq');
+      m.dist = avg(m.weeks, 'dist');
+      m.base = avg(m.weeks, 'score');
+      m.met = m.weeks.filter((w) => w.met).length;
+    } else {
+      m.weeks = null;
+      m.vol = volScore(m.V, m.min, m.max);
+      m.freq = freqScore(m.hits, m.V, fq);
+      m.dist = distScore(m.maxS, m.cap);
+      m.base = muscleScore(m.V, m.hits, m.maxS, m.min, m.max, m.cap, fq);
+      m.met = null;
+    }
     m.contrib.sort((a, b) => b.weekly - a.weekly);
-    // πρόοδος φορτίου του μυός: μέσος όρος των ασκήσεών του, με βάρος τα εβδομαδιαία σετ (χωρίς καταγραφή = 0)
+    // πρόοδος φορτίου των ασκήσεων του μυός (καρτέλα Πρόοδος): φαίνεται στον μυ, μετράει στον παράγοντα «Πρόοδος φορτίου»
     m.prog = null;
     m.logged = 0;
     if (prog && prog.health && m.contrib.length) {
@@ -236,10 +275,11 @@ export function analyze(programs, exById, opts = {}) {
       }
       m.prog = w ? (10 * hsum) / w : 0;
     }
-    // καρτέλα Σώμα: περιφέρεια που δεν μεγαλώνει ενώ ο στόχος είναι ανάπτυξη
+    // περιφέρεια του μυός (καρτέλα Σώμα): φαίνεται στον μυ, μετράει στον παράγοντα «Αποτελέσματα σώματος»
     m.trend = bodyApi && bodyApi.muscleTrend ? bodyApi.muscleTrend(m.id) : null;
-    m.trendPenalty = m.trend && m.trend.state === 'flat' && growth && m.V > 0 ? 0.5 : 0;
-    m.score = m.V <= 0 ? 0 : Math.max(0, Math.min(10, (m.prog == null ? m.base : 0.85 * m.base + 0.15 * m.prog) - m.trendPenalty));
+    m.flat = !!(m.trend && m.trend.state === 'flat' && growth && m.V > 0);
+    // ο βαθμός του μυός είναι η προπόνησή του: σετ, φορές και κατανομή την εβδομάδα
+    m.score = m.V <= 0 ? 0 : Math.max(0, Math.min(10, m.base));
     m.band = bandOf(m.V, m.score);
   }
   const byId = Object.fromEntries(muscles.map((m) => [m.id, m]));
@@ -269,18 +309,32 @@ export function analyze(programs, exById, opts = {}) {
   const valid = checks.filter((c) => c.score !== null);
   const balance = valid.length ? valid.reduce((a, c) => a + c.score, 0) / valid.length : 0;
   const musclePart = wmean(muscles, 'score');
-  // πρόοδος φορτίου (addons/progress.js): μετράει μέσα στον βαθμό κάθε μυός (15%)· εδώ ο συνολικός δείκτης
+  // πρόοδος φορτίου (addons/progress.js): ο δικός της παράγοντας, μόνο η προοδευτική επιβάρυνση
   const overload = prog ? prog.overload(active, exById) : null;
-  // ταίριασμα με το σώμα και τους στόχους (addons/body.js): όταν υπάρχουν στοιχεία, μετράει 10%
   // οστά: προπονήσεις της εβδομάδας με βαριές ασκήσεις που φορτώνουν ισχίο και σπονδυλική στήλη
   const bone = { sessions: r2(sessions.filter((s) => s.bone >= BONE_RULE.sets).length * scale), sets: r2(sessions.reduce((a, s) => a + s.bone, 0) * scale), target: BONE_RULE.sessions };
   const weeklySessions = Math.round(sessions.length * scale * 10) / 10;
+  // η προπόνηση για τον στόχο (addons/body.js): προπονήσεις την εβδομάδα, οστά, μεγάλες ομάδες, διάρκεια προπόνησης
   const bodyFit = bodyApi && sessions.length ? bodyApi.fit({
-    sessions: weeklySessions, volume: wmean(muscles, 'vol'), overload: overload ? overload.score : null,
-    maxSession: sessions.reduce((a, s) => Math.max(a, s.total), 0), groups, bone,
+    sessions: weeklySessions, maxSession: sessions.reduce((a, s) => Math.max(a, s.total), 0), groups, bone,
   }) : null;
-  let overall = sessions.length ? (overload ? 0.87 * musclePart + 0.13 * balance : 0.85 * musclePart + 0.15 * balance) : 0;
-  if (bodyFit) overall = 0.9 * overall + 0.1 * bodyFit.score;
+  // παράγοντας 1: Προπόνηση = 75% οι μύες + 15% ισορροπία + 10% προπονήσεις και οστά για τον στόχο
+  const training = !sessions.length ? 0 : bodyFit ? 0.75 * musclePart + 0.15 * balance + 0.1 * bodyFit.score : (0.75 * musclePart + 0.15 * balance) / 0.9;
+  // εβδομαδιαίοι στόχοι που πιάστηκαν (μύες × εβδομάδες), με βάρος όπως στον βαθμό
+  let targets = null;
+  if (blocks) {
+    let met = 0, all = 0;
+    for (const m of muscles) { met += m.w * m.met; all += m.w * m.weeks.length; }
+    targets = { pct: all ? (100 * met) / all : 0, weeks: blocks.length };
+  }
+  // παράγοντας 3: Αποτελέσματα σώματος (addons/body.js), όταν οι μετρήσεις φτάνουν για να δείξουν πορεία
+  const bodyRes = bodyApi && bodyApi.results ? bodyApi.results() : null;
+  const factors = [{ id: 'training', score: training, w: 0.6 }];
+  if (overload) factors.push({ id: 'overload', score: overload.score, w: 0.2 });
+  if (bodyRes && bodyRes.score != null) factors.push({ id: 'body', score: bodyRes.score, w: 0.2 });
+  const wsum = factors.reduce((a, f) => a + f.w, 0);
+  factors.forEach((f) => { f.share = f.w / wsum; });
+  let overall = sessions.length ? factors.reduce((a, f) => a + f.score * f.share, 0) : 0;
   // μακρύ διάλειμμα (Ημερολόγιο): μικρή αφαίρεση από τον βαθμό «Τι έκανες», ανάλογα με τη διάρκεια (έως 1,5)
   const deduct = done && done.deduct > 0 ? done.deduct : 0;
   if (deduct && sessions.length) overall = Math.max(0, overall - deduct);
@@ -288,6 +342,10 @@ export function analyze(programs, exById, opts = {}) {
   return {
     overload,
     bodyFit,
+    bodyRes,
+    factors,
+    targets,
+    blocks,
     bone,
     goal,
     sessions,
@@ -300,7 +358,7 @@ export function analyze(programs, exById, opts = {}) {
     byId,
     groups,
     checks,
-    sub: { volume: wmean(muscles, 'vol'), frequency: wmean(muscles, 'freq'), balance, overload: overload ? overload.score : 0, goals: bodyFit ? bodyFit.score : null },
+    sub: { training, muscles: musclePart, volume: wmean(muscles, 'vol'), frequency: wmean(muscles, 'freq'), balance, routine: bodyFit ? bodyFit.score : null, overload: overload ? overload.score : null, body: bodyRes ? bodyRes.score : null },
     overall,
     onTarget: muscles.filter((m) => m.V >= m.min && m.V <= RULES.excess).length,
   };
@@ -605,7 +663,7 @@ function calendarTips(plan, done, cal, programs) {
   }
   if (cal.gapKind === 'short') {
     out.push({ at: 'top', tip: { kind: 'calendar', title: T(`No session logged for ${cal.gap} days`, `Καμία προπόνηση εδώ και ${cal.gap} μέρες`),
-      text: T('If you trained, log it in the Calendar so the review sees it. If you are taking a break: up to about 4 weeks off costs little. Strength holds for about 3 weeks, and in a small trial 3-week breaks every 6 weeks gave the same muscle growth as training without breaks. “What you did” leaves this break out; the missed sessions still show in Sessions done. ', 'Αν προπονήθηκες, κατέγραψέ το στο Ημερολόγιο για να το βλέπει η αξιολόγηση. Αν κάνεις διάλειμμα: έως περίπου 4 εβδομάδες κοστίζουν λίγο. Η δύναμη κρατιέται περίπου 3 εβδομάδες και, σε μικρή μελέτη, διακοπές 3 εβδομάδων κάθε 6 εβδομάδες έδωσαν την ίδια μυϊκή ανάπτυξη με την προπόνηση χωρίς διακοπές. Το «Τι έκανες» αφήνει έξω αυτό το διάλειμμα· οι προπονήσεις που χάθηκαν φαίνονται ακόμα στις «Προπονήσεις». ')
+      text: T('If you trained, log it in the Calendar so the review sees it. If you are taking a break: up to about 4 weeks off costs little. Strength holds for about 3 weeks, and in a small trial 3-week breaks every 6 weeks gave the same muscle growth as training without breaks. “What you did” leaves this break out; the missed sessions still show in the Calendar tab. ', 'Αν προπονήθηκες, κατέγραψέ το στο Ημερολόγιο για να το βλέπει η αξιολόγηση. Αν κάνεις διάλειμμα: έως περίπου 4 εβδομάδες κοστίζουν λίγο. Η δύναμη κρατιέται περίπου 3 εβδομάδες και, σε μικρή μελέτη, διακοπές 3 εβδομάδων κάθε 6 εβδομάδες έδωσαν την ίδια μυϊκή ανάπτυξη με την προπόνηση χωρίς διακοπές. Το «Τι έκανες» αφήνει έξω αυτό το διάλειμμα· οι προπονήσεις που χάθηκαν φαίνονται ακόμα στην καρτέλα Ημερολόγιο. ')
         + (gtype === 'cut' ? T('While you diet, training is what tells your body to keep its muscle: get back to at least 3 sessions a week.', 'Όσο κάνεις δίαιτα, η προπόνηση είναι αυτό που κρατά τους μύες σου: γύρνα σε τουλάχιστον 3 προπονήσεις την εβδομάδα.')
           : gtype === 'maintain' ? T('For maintenance, about one session per muscle a week is enough to hold your muscle: start with that.', 'Για διατήρηση, περίπου μία προπόνηση ανά μυ την εβδομάδα αρκεί για να κρατήσεις τους μύες σου: ξεκίνα με αυτό.')
             : T('Pick up your plan where you left it: growth continues once training does.', 'Συνέχισε το πλάνο σου από εκεί που το άφησες: η ανάπτυξη συνεχίζεται μόλις συνεχιστεί η προπόνηση.')),
@@ -625,24 +683,48 @@ function calendarTips(plan, done, cal, programs) {
   if (!cal.ready || !done || rate.mode === 'back') return out;
   // ό,τι ακολουθεί κρίνει το ίδιο παράθυρο με το «Τι έκανες» (χωρίς το σύντομο διάλειμμα που μένει έξω)
   const rc = rate.perProgram ? rate : cal;
-  const period = rate.sinceBack ? T(`${rate.span} days since your break`, `${rate.span} μέρες από την επιστροφή σου`)
-    : (rate.span >= cal.window ? T(`last 4 weeks${rate.skip ? ' of training' : ''}`, `τελευταίες 4 εβδομάδες${rate.skip ? ' προπόνησης' : ''}`) : T(`last ${rate.span} days${rate.skip ? ' of training' : ''}`, `τελευταίες ${rate.span} μέρες${rate.skip ? ' προπόνησης' : ''}`))
-      + (rate.skip ? T(` (your ${rate.skip.days}-day break left out)`, ` (χωρίς το διάλειμμα ${rate.skip.days} ημερών)`) : '');
-  // μύες που το πλάνο καλύπτει αλλά οι προπονήσεις που έγιναν όχι
-  const short = done.muscles.filter((m) => m.w >= 2 && m.V < m.min && plan.byId[m.id].V >= m.min).sort((a, b) => b.w - a.w || a.V - b.V);
-  const list = (arr, k = 5) => arr.slice(0, k).map((m) => `${m.name} ${fmt(m.V)}/${m.min}`).join(', ') + (arr.length > k ? T(' and more', ' και άλλοι') : '');
+  const nw = rate.weeks || Math.round(rate.span / 7);
+  const period = (nw >= 4 ? T(`last 4 weeks${rate.skip ? ' of training' : ''}`, `τελευταίες 4 εβδομάδες${rate.skip ? ' προπόνησης' : ''}`) : T(`last ${nw} weeks${rate.skip ? ' of training' : ''}`, `τελευταίες ${nw} εβδομάδες${rate.skip ? ' προπόνησης' : ''}`))
+    + (rate.sinceBack ? T(' since your break', ' μετά το διάλειμμα') : '')
+    + (rate.skip ? T(` (your ${rate.skip.days}-day break left out)`, ` (χωρίς το διάλειμμα ${rate.skip.days} ημερών)`) : '');
+  // εβδομαδιαίοι στόχοι: μύες που το πλάνο καλύπτει (σετ και φορές) αλλά πιάστηκαν σε λιγότερες από τις μισές εβδομάδες
+  const planOk = (m) => { const p = plan.byId[m.id]; return p.V >= m.min && p.hits >= m.freqTarget; };
+  const short = done.muscles.filter((m) => m.w >= 2 && m.weeks && planOk(m) && m.met < m.weeks.length / 2).sort((a, b) => b.w - a.w || a.met - b.met || a.V - b.V);
+  const wk = (m) => `${m.name} ${m.met}/${m.weeks.length}`;
+  const list = (arr, k = 5) => arr.slice(0, k).map(wk).join(', ') + (arr.length > k ? T(' and more', ' και άλλοι') : '');
   // 1. λιγότερες προπονήσεις από το πλάνο
   if (rc.adherence != null && rc.adherence < 0.85 && cal.gapKind !== 'short') {
     const pct = Math.round(100 * rc.adherence);
     out.push({ at: rc.adherence < 0.7 ? 'top' : 'mid', tip: { kind: 'calendar',
       title: T(`Sessions done: ${rc.done} of ${Math.round(rc.planned)} in your plan (${pct}%)`, `Προπονήσεις: ${rc.done} από ${Math.round(rc.planned)} του πλάνου (${pct}%)`),
       text: T(`In the ${period} you trained about ${fmt(rc.perWeekDone)} times a week; your plan has ${cal.plannedPerWeek}. `, `Τις ${period} προπονήθηκες περίπου ${fmt(rc.perWeekDone)} φορές την εβδομάδα· το πλάνο σου έχει ${cal.plannedPerWeek}. `)
-        + (short.length ? T(`Because of the missed sessions these muscles fall below their weekly target (sets done / target): ${list(short)}. `, `Λόγω των χαμένων προπονήσεων αυτοί οι μύες πέφτουν κάτω από τον εβδομαδιαίο στόχο (σετ που έγιναν / στόχος): ${list(short)}. `)
-          : T('Even so, every muscle still reaches its weekly target for your goal. ', 'Παρόλα αυτά, κάθε μυς φτάνει ακόμα τον εβδομαδιαίο στόχο για τον στόχο σου. '))
+        + (short.length ? T(`Because of the missed sessions these muscles met their weekly target in fewer than half of the weeks (weeks met / weeks): ${list(short)}. `, `Λόγω των χαμένων προπονήσεων αυτοί οι μύες έπιασαν τον εβδομαδιαίο στόχο σε λιγότερες από τις μισές εβδομάδες (εβδομάδες με στόχο / εβδομάδες): ${list(short)}. `)
+          : T('Even so, every bigger muscle met its weekly target in at least half of the weeks. ', 'Παρόλα αυτά, κάθε μεγαλύτερος μυς έπιασε τον εβδομαδιαίο στόχο τουλάχιστον τις μισές εβδομάδες. '))
         + (gtype === 'cut' ? T('While you diet, the sessions you actually do are what protect your muscle: keep at least 3 a week, and if fewer fit, move the key exercises into the sessions you do.', 'Όσο κάνεις δίαιτα, οι προπονήσεις που γίνονται είναι αυτές που προστατεύουν τους μύες σου: κράτα τουλάχιστον 3 την εβδομάδα και, αν χωράνε λιγότερες, μετέφερε τις βασικές ασκήσεις σε αυτές που κάνεις.')
           : gtype === 'maintain' ? T('For maintenance, one session per muscle a week can hold your muscle if the loads stay the same, so a shorter plan you do every week works better than a longer one you skip.', 'Για διατήρηση, μία προπόνηση ανά μυ την εβδομάδα μπορεί να κρατήσει τους μύες αν τα φορτία μένουν ίδια, οπότε ένα συντομότερο πλάνο που κάνεις κάθε εβδομάδα δουλεύει καλύτερα από ένα μεγαλύτερο που χάνεις.')
             : T('Muscle grows with the sets you actually do. Fit the missed sessions back in, or change your plan to the number of sessions you can keep every week, so each muscle still gets about 10 sets over 2 sessions.', 'Οι μύες μεγαλώνουν με τα σετ που γίνονται στην πράξη. Βάλε ξανά τις χαμένες προπονήσεις ή άλλαξε το πλάνο στον αριθμό προπονήσεων που μπορείς να κρατάς κάθε εβδομάδα, ώστε κάθε μυς να παίρνει περίπου 10 σετ σε 2 προπονήσεις.')),
       actions: toCal } });
+  }
+  // 1β. εβδομαδιαίοι στόχοι ανά μυ (όταν οι προπονήσεις φτάνουν, αλλά οι μύες δεν παίρνουν κάθε εβδομάδα ό,τι θέλουν):
+  // οι οδηγίες είναι εβδομαδιαίες (≥10 σετ, 2 φορές· διατήρηση 1), οπότε κάθε εβδομάδα κρίνεται χωριστά
+  const adhOk = !(rc.adherence != null && rc.adherence < 0.85);
+  // μόνο μύες που το πλάνο καλύπτει: όσους δεν καλύπτει ούτε το πλάνο τους πιάνουν οι προτάσεις για τους μύες
+  const missW = done.muscles.filter((m) => m.w >= 2 && m.weeks && planOk(m) && m.met < m.weeks.length && (adhOk || !short.includes(m)))
+    .sort((a, b) => a.met / a.weeks.length - b.met / b.weeks.length || b.w - a.w).filter((m) => m.met <= m.weeks.length / 2 || m.w >= 3).slice(0, 5);
+  if (missW.length) {
+    const why = (m) => {
+      const ws = m.weeks.filter((w) => !w.met);
+      const lowS = ws.filter((w) => w.V < m.min).length, lowF = ws.filter((w) => w.hits < m.freqTarget).length;
+      return lowS && lowF ? T('sets and times', 'σετ και φορές') : lowS ? T('sets', 'σετ') : T('times a week', 'φορές την εβδομάδα');
+    };
+    const rows = missW.map((m) => T(`${m.name}: ${m.met} of ${m.weeks.length} weeks (short on ${why(m)}; week by week ${m.weeks.map((w) => `${fmt(w.V)} sets ${w.hits}×`).join(', ')})`, `${m.name}: ${m.met} από ${m.weeks.length} εβδομάδες (λίγα ${why(m)}· ανά εβδομάδα ${m.weeks.map((w) => `${fmt(w.V)} σετ ${w.hits}×`).join(', ')})`));
+    out.push({ at: missW.some((m) => m.met === 0 && m.w >= 3) ? 'top' : 'mid', tip: { kind: 'calendar',
+      title: T(`Weekly targets missed: ${missW.map((m) => m.name).slice(0, 3).join(', ')}${missW.length > 3 ? '…' : ''}`, `Εβδομαδιαίοι στόχοι που χάθηκαν: ${missW.map((m) => m.name).slice(0, 3).join(', ')}${missW.length > 3 ? '…' : ''}`),
+      text: T(`Your plan covers these muscles, but week by week in the ${period} they did not always get their weekly sets and times for your goal (target ${missW[0].min}+ sets over ${missW[0].freqTarget === 1 ? '1 session' : `${missW[0].freqTarget} sessions`}). `, `Το πλάνο σου καλύπτει αυτούς τους μύες, αλλά εβδομάδα με εβδομάδα τις ${period} δεν πήραν πάντα τα εβδομαδιαία σετ και τις φορές που θέλει ο στόχος σου (στόχος ${missW[0].min}+ σετ σε ${missW[0].freqTarget === 1 ? '1 προπόνηση' : `${missW[0].freqTarget} προπονήσεις`}). `)
+        + (gtype === 'cut' ? T('While you diet, each week the muscle is not trained enough is a week it can lose size: keep the days that train them, or move their main exercises into the sessions you do.', 'Όσο κάνεις δίαιτα, κάθε εβδομάδα που ο μυς δεν δουλεύει αρκετά είναι εβδομάδα που μπορεί να χάσει όγκο: κράτα τις μέρες που τους δουλεύουν ή μετέφερε τις βασικές τους ασκήσεις στις προπονήσεις που κάνεις.')
+          : gtype === 'maintain' ? T('For maintenance, once a week with the same loads is enough, but it has to be every week: give each of them at least one session a week.', 'Για διατήρηση αρκεί μία φορά την εβδομάδα με τα ίδια φορτία, αλλά πρέπει να είναι κάθε εβδομάδα: δώσε σε καθέναν τουλάχιστον μία προπόνηση την εβδομάδα.')
+            : T('Growth follows the weekly sets: spread them over two sessions every week, and if a session is missed, fit its main exercises into the next one.', 'Η ανάπτυξη ακολουθεί τα εβδομαδιαία σετ: μοίρασέ τα σε δύο προπονήσεις κάθε εβδομάδα και, αν χαθεί μια προπόνηση, βάλε τις βασικές της ασκήσεις στην επόμενη.')),
+      items: rows, actions: [{ type: 'tab', id: 'muscles' }] } });
   }
   // 2. πρόγραμμα που γίνεται λιγότερο από τις μισές φορές
   const skipped = rc.perProgram.filter((p) => p.planned >= 1.5 && p.done / p.planned < 0.5).sort((a, b) => a.done / a.planned - b.done / b.planned).slice(0, 2);
@@ -687,8 +769,12 @@ export function summaryText(result, programs, exById, opts = {}) {
     lines.push(T(`Primary goal: ${goal.label}${goal.chosen ? ' (chosen by the user)' : ' (default, the user has not chosen yet)'}. Set target per big muscle: ${tgt.min}–${tgt.max} a week, ${goal.freq === 1 ? 'once' : 'twice'} a week; ${goal.hold ? 'the loads should be held' : 'the loads should go up over time'}.`,
       `Κύριος στόχος: ${goal.label}${goal.chosen ? ' (επιλογή του χρήστη)' : ' (προεπιλογή, ο χρήστης δεν έχει διαλέξει ακόμα)'}. Στόχος σετ ανά μεγάλο μυ: ${tgt.min}–${tgt.max} την εβδομάδα, ${goal.freq === 1 ? '1 φορά' : '2 φορές'} την εβδομάδα· ${goal.hold ? 'τα φορτία πρέπει να κρατιούνται' : 'τα φορτία πρέπει να ανεβαίνουν με τον καιρό'}.`));
   }
-  lines.push(T(`Overall score ${fmt(result.overall)}/10 · volume ${fmt(result.sub.volume)} · frequency ${fmt(result.sub.frequency)} · balance ${fmt(result.sub.balance)}`,
-    `Συνολικός βαθμός ${fmt(result.overall)}/10 · όγκος ${fmt(result.sub.volume)} · συχνότητα ${fmt(result.sub.frequency)} · ισορροπία ${fmt(result.sub.balance)}`));
+  // ο συνολικός βαθμός από τους τρεις παράγοντες
+  const fname = (id) => (id === 'training' ? T('training', 'προπόνηση') : id === 'overload' ? (result.goal && result.goal.hold ? T('loads held', 'διατήρηση φορτίων') : T('progressive overload', 'πρόοδος φορτίου')) : T('body results', 'αποτελέσματα σώματος'));
+  lines.push(T(`Overall score ${fmt(result.overall)}/10 = `, `Συνολικός βαθμός ${fmt(result.overall)}/10 = `) + (result.factors || []).map((f) => `${fname(f.id)} ${fmt(f.score)} (${Math.round(100 * f.share)}%)`).join(' + ')
+    + (result.bodyRes ? '' : T(' (body results not counted yet: fewer than 2 measurements 2+ weeks apart)', ' (τα αποτελέσματα σώματος δεν μετράνε ακόμα: λιγότερες από 2 μετρήσεις με απόσταση 2+ εβδομάδων)')));
+  lines.push(T(`Training ${fmt(result.sub.training)}: muscles ${fmt(result.sub.muscles)} · volume ${fmt(result.sub.volume)} · frequency ${fmt(result.sub.frequency)} · balance ${fmt(result.sub.balance)}${result.sub.routine != null ? ` · workouts a week & bone loading ${fmt(result.sub.routine)}` : ''}`,
+    `Προπόνηση ${fmt(result.sub.training)}: μύες ${fmt(result.sub.muscles)} · όγκος ${fmt(result.sub.volume)} · συχνότητα ${fmt(result.sub.frequency)} · ισορροπία ${fmt(result.sub.balance)}${result.sub.routine != null ? ` · προπονήσεις & φόρτιση οστών ${fmt(result.sub.routine)}` : ''}`));
   for (const m of result.muscles) {
     lines.push(T(`${m.name}: ${fmt(m.V)} sets/week, ${fmt(m.hits)}×/week, score ${fmt(m.score)}`, `${m.name}: ${fmt(m.V)} σετ/εβδ., ${fmt(m.hits)}×/εβδ., βαθμός ${fmt(m.score)}`));
   }
@@ -704,6 +790,8 @@ export function summaryText(result, programs, exById, opts = {}) {
     if (rt.mode === 'skip') lines.push(T(`A ${rt.skip.days}-day break is left out of the score of what was done (short breaks cost little).`, `Ένα διάλειμμα ${rt.skip.days} ημερών μένει έξω από τον βαθμό όσων έγιναν (τα σύντομα διαλείμματα κοστίζουν λίγο).`));
     if (done) {
       lines.push(T(`Score of what was actually done: ${fmt(done.overall)}/10 (the plan as written: ${fmt(result.overall)}/10).`, `Βαθμός όσων έγιναν στην πράξη: ${fmt(done.overall)}/10 (το πλάνο όπως είναι γραμμένο: ${fmt(result.overall)}/10).`));
+      if (done.targets) lines.push(T(`Weekly targets met (muscle-weeks, big muscles weighted more): ${Math.round(done.targets.pct)}% over ${done.targets.weeks} whole weeks. Per muscle, weeks met / weeks (sets × times each week): `, `Εβδομαδιαίοι στόχοι που πιάστηκαν (εβδομάδες ανά μυ, οι μεγάλοι μύες μετράνε περισσότερο): ${Math.round(done.targets.pct)}% σε ${done.targets.weeks} ολόκληρες εβδομάδες. Ανά μυ, εβδομάδες με στόχο / εβδομάδες (σετ × φορές κάθε εβδομάδα): `)
+        + done.muscles.filter((m) => m.weeks && m.met < m.weeks.length).map((m) => `${m.name} ${m.met}/${m.weeks.length} (${m.weeks.map((w) => `${fmt(w.V)}×${w.hits}`).join(', ')})`).join('; '));
       const below = done.muscles.filter((m) => m.V < m.min && result.byId[m.id].V >= m.min);
       if (below.length) lines.push(T('Below target only because of missed sessions (sets done a week / target): ', 'Κάτω από τον στόχο μόνο λόγω χαμένων προπονήσεων (σετ την εβδομάδα που έγιναν / στόχος): ') + below.map((m) => `${m.name} ${fmt(m.V)}/${m.min}`).join(', '));
     } else lines.push(T(`The calendar covers fewer than ${cal.minDays} days, so only the plan is scored.`, `Το ημερολόγιο καλύπτει λιγότερες από ${cal.minDays} μέρες, οπότε βαθμολογείται μόνο το πλάνο.`));

@@ -18,10 +18,10 @@
   // ή διατήρηση (hold) επιτυχία είναι να κρατιούνται: ένα επίπεδο που δεν αλλάζει μετράει πλήρως, μια πτώση όχι.
   const goalT = () => { try { return window.__mxBody && window.__mxBody.goalType ? window.__mxBody.goalType() : null; } catch (e) { return null; } };
   const holdMode = () => { const g = goalT(); return !!(g && g.hold); };
-  // Διαλείμματα από την καρτέλα Ημερολόγιο (addons/calendar.js): ≥ 8 μέρες χωρίς προπόνηση. Οι μετρητές 14/28 ημερών
-  // σταματούν όσο κρατά ένα διάλειμμα (διάλειμμα δεν είναι στασιμότητα). Σε μακρύ διάλειμμα (> 28 μέρες) οι ασκήσεις
-  // δείχνουν «Σε διάλειμμα» και ο δείκτης μένει όπως ήταν πριν, μείον μια μικρή αφαίρεση· τις 6 πρώτες εβδομάδες μετά,
-  // ένα επίπεδο κάτω από το προ-διαλείμματος είναι «Ξαναχτίζεται» και μετράει 70%.
+  // Η Πρόοδος κρίνει μόνο την προοδευτική επιβάρυνση· τα διαλείμματα τα βαθμολογεί το Ημερολόγιο (παράγοντας Προπόνηση).
+  // Από το Ημερολόγιο (addons/calendar.js) παίρνει μόνο δύο κανόνες δικαιοσύνης: οι μετρητές 14/28 ημερών μετράνε μέρες
+  // προπόνησης (οι μέρες διαλειμμάτων ≥ 8 ημερών δεν μετράνε: διάλειμμα δεν είναι στασιμότητα), και τις 6 πρώτες εβδομάδες
+  // μετά από μακρύ διάλειμμα ένα επίπεδο κάτω από το προ-διαλείμματος είναι «Ξαναχτίζεται» και μετράει 70%.
   const brk = () => { try { return window.__mxCal && window.__mxCal.breaks ? window.__mxCal.breaks() : null; } catch (e) { return null; } };
   const dayDiff = (a, b) => Math.round((parse(b) - parse(a)) / 86400000);
   const plus = (s0, n) => { const d = parse(s0); d.setDate(d.getDate() + n); return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()); };
@@ -286,8 +286,7 @@
     const fell = hold && !!prev && days <= DROP_DAYS && dropped(cur.sets, prev.sets, mode);
     const base = hold ? (fell ? 'dropped' : 'holding') : days >= STALL_DAYS ? 'stalled' : days >= READY_DAYS ? 'ready' : 'fresh';
     let kind = base, pre = null;
-    if (bi && bi.longNow) kind = 'paused';
-    else if (bi && bi.rebuild) {
+    if (bi && bi.rebuild) {
       // το επίπεδο που ίσχυε όταν ξεκίνησε το διάλειμμα
       pre = h.filter((e) => e.since <= bi.rebuild.before).pop() || null;
       if (pre && (cur.since < bi.rebuild.back || compare(cur.sets, pre.sets, mode) < 0)) kind = 'rebuild';
@@ -309,7 +308,6 @@
   function healthOf(st) {
     if (!st) return null;
     if (st.kind === 'rebuild') return 0.7;
-    if (st.kind === 'paused') return healthOf({ ...st, kind: st.base });     // όπως ήταν πριν από το διάλειμμα
     if (st.hold) return st.kind === 'dropped' ? 0.5 : 1;
     return st.raised || st.kind === 'fresh' ? 1 : st.kind === 'ready' ? 0.7 : st.days >= 42 ? 0.1 : 0.4;
   }
@@ -344,15 +342,10 @@
       if (hv != null) { logged += w; hsum += w * hv; }
       items.push({ ex: it.ex, pid: p.id, day: p.name, name: exName(ex), kind: st ? st.kind : 'none', lighter: st ? setsText(st.lighter) : '', pre: st && st.pre ? setsText(st.pre.sets) : '', days: st ? st.days : 0, target: st ? setsText(st.target) : '', cur: st ? setsText(st.cur.sets) : '', prev: st && st.prev ? setsText(st.prev.sets) : '', sets: it.sets, w });
     }));
-    let score = tot ? 10 * (0.5 * (logged / tot) + 0.5 * (logged ? hsum / logged : 0)) : 0;
-    // μακρύ διάλειμμα: ο δείκτης μένει όπως πριν, μείον την ίδια μικρή αφαίρεση με τον βαθμό «Τι έκανες»
-    const bi = brk();
-    const deduct = bi && bi.longNow ? bi.deduct : 0;
-    if (deduct && logged) score = Math.max(0, score - deduct);
+    const score = tot ? 10 * (0.5 * (logged / tot) + 0.5 * (logged ? hsum / logged : 0)) : 0;
     const g = goalT();
     return {
-      score, items, n: items.length, deduct,
-      paused: items.filter((x) => x.kind === 'paused'),
+      score, items, n: items.length,
       rebuild: items.filter((x) => x.kind === 'rebuild'),
       hold: !!(g && g.hold), goal: g ? g.type : 'bulk',
       logged: items.filter((x) => x.kind !== 'none').length,
@@ -411,7 +404,7 @@
     kids.flat().forEach((c) => { if (c != null && c !== false) e.appendChild(typeof c === 'string' ? document.createTextNode(c) : c); });
     return e;
   }
-  const stLabel = { fresh: T('On track', 'Στην ώρα'), ready: T('Ready to progress', 'Έτοιμος για αύξηση'), stalled: T('Stalled', 'Στασιμότητα'), holding: T('Holding', 'Κρατιέται'), dropped: T('Dropped', 'Έπεσε'), paused: T('On a break', 'Σε διάλειμμα'), rebuild: T('Rebuilding', 'Ξαναχτίζεται') };
+  const stLabel = { fresh: T('On track', 'Στην ώρα'), ready: T('Ready to progress', 'Έτοιμος για αύξηση'), stalled: T('Stalled', 'Στασιμότητα'), holding: T('Holding', 'Κρατιέται'), dropped: T('Dropped', 'Έπεσε'), rebuild: T('Rebuilding', 'Ξαναχτίζεται') };
   const perWeekText = (p) => (p.active === false ? T('not in the week', 'εκτός εβδομάδας') : T(`${p.perWeek}× a week`, `${p.perWeek}× την εβδομάδα`));
 
   /* ------------------------------------------------------------ Progress tab: ίδιες μέρες, ασκήσεις και σετ με την καρτέλα Προγράμματα */
@@ -484,10 +477,7 @@
         const tgt = setsText(st.target);
         const cut = st.hold && (goalT() || {}).type === 'cut';
         let next;
-        if (st.kind === 'paused') {
-          const wk = Math.round(st.brk.longNow.days / 7);
-          next = T(`On a break: ${wk} weeks since your last session in the Calendar. When you restart, begin one load step lighter (${setsText(st.lighter)}) and build back up; strength returns faster than it was first built.`, `Σε διάλειμμα: ${wk} εβδομάδες από την τελευταία προπόνηση στο Ημερολόγιο. Όταν ξαναρχίσεις, ξεκίνα ένα βήμα φορτίου πιο ελαφριά (${setsText(st.lighter)}) και ανέβαινε· η δύναμη επιστρέφει πιο γρήγορα από ό,τι χτίστηκε την πρώτη φορά.`);
-        } else if (st.kind === 'rebuild') {
+        if (st.kind === 'rebuild') {
           const left = Math.max(1, st.brk.rebuildDays - st.brk.rebuild.daysBack);
           next = (st.cur.since < st.brk.rebuild.back
             ? T(`Back from your break: restart one load step lighter (${setsText(st.lighter)}) and log the level you restart with. `, `Επέστρεψες από το διάλειμμα: ξεκίνα ένα βήμα φορτίου πιο ελαφριά (${setsText(st.lighter)}) και κατάγραψε το επίπεδο με το οποίο ξαναρχίζεις. `)
@@ -611,8 +601,7 @@
 .pg-fixed{background:var(--surface);font-variant-numeric:tabular-nums}
 .pg-st.ready{background:var(--second-soft);border-color:var(--second)}
 .pg-st.stalled{background:var(--accent-soft);border-color:var(--accent);color:var(--accent)}
-.pg-st.fresh,.pg-st.holding,.pg-st.paused{background:var(--surface-2)}
-.pg-st.paused{border-style:dashed}
+.pg-st.fresh,.pg-st.holding{background:var(--surface-2)}
 .pg-st.rebuild{background:var(--second-soft);border-color:var(--second)}
 .pg-st.dropped{background:var(--accent-soft);border-color:var(--accent);color:var(--accent)}
 .pg-box{border:1px solid var(--line);border-radius:12px;background:var(--surface-2);padding:12px}
